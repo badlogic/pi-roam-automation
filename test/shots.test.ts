@@ -1,0 +1,273 @@
+// The README's screenshots, from a real Pi Roam server with this plugin and a faux model: two sessions' agents make
+// three schedules (one runs at once and is answered, one is paused), then the coding rail's Automations section, a
+// schedule's sheet on a desktop and a phone, and the session the run arrived in. A browser test: it runs only with
+// `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
+
+import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	type PiRoamPrincipal,
+	type SessionId,
+	sessionOf,
+	ThingsList,
+	until,
+	uuidv7,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	AgentConversation,
+	AgentKind,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
+import {
+	type Browser,
+	callAnswer,
+	ids,
+	owner as machineOwner,
+	openPage,
+	type PagePerson,
+	PHONE,
+	TEST_MODEL_PROVIDER,
+	type TestServer,
+	testModelProvider,
+	type Viewport,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { AutomationOverview } from "../own.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const SHOTS = process.env.AUTOMATION_SHOTS;
+
+/** Builds a server and a page: about 10 s alone, far more under load. */
+const BROWSER = {
+	timeout: 600_000,
+	skip:
+		process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : SHOTS === undefined ? "no AUTOMATION_SHOTS" : false,
+};
+
+/** A desktop smaller than the testing default: the README's images stay readable at GitHub's width. */
+const DESKTOP: Viewport = { width: 1100, height: 720, phone: false };
+
+/** A code mode answer running `code`. */
+function script(code: string): string {
+	return callAnswer("codemode", { code });
+}
+
+const TOOLS = "tools.badlogic__automation__tools__";
+
+/** The first session's agent: schedules the tweets every 13 hours, due a minute ago, then answers its run. */
+const TWEETS_SCRIPT = [
+	script(
+		`return await ${TOOLS}schedule({ name: 'Tweets from @badlogicgames', every: '13h', ` +
+			"prompt: 'Read the new posts of @badlogicgames on X since the last run and tell me what is new, in a few lines.', " +
+			"first: new Date(Date.now() - 60000).toISOString() });",
+	),
+	"Done: Tweets from @badlogicgames runs every 13 hours, the first time right now.",
+	[
+		"2 new posts from @badlogicgames since the last run:",
+		"",
+		"1. A thread on running coding agents on a home server, with a screenshot of the session rail.",
+		"2. A reply about turning agent tools on and off per project.",
+		"",
+		"Nothing that needs an answer from you.",
+	].join("\n"),
+];
+
+/** The second session's agent: the morning news every day at 7 tomorrow, and a weekly audit it pauses. */
+const NEWS_SCRIPT = [
+	script(
+		"const at = new Date(); at.setDate(at.getDate() + 1); at.setHours(7, 0, 0, 0);\n" +
+			`await ${TOOLS}schedule({ name: 'Morning news', every: '1d', first: at.toISOString(), ` +
+			"prompt: 'Summarize the morning news: tech, Austria, the world. Five bullet points at most.' });\n" +
+			`const audit = await ${TOOLS}schedule({ name: 'Dependency audit', every: '7d', ` +
+			"prompt: 'Run npm audit in the project and report new advisories.' });\n" +
+			`return await ${TOOLS}pause({ schedule: audit.schedule });`,
+	),
+	"Scheduled Morning news daily at 7:00. Dependency audit is made but paused, as you asked.",
+];
+
+it("leaves the README's screenshots", BROWSER, async () => {
+	const plugin = await pluginCopy();
+	const page = await openPage(
+		{
+			plugins: [plugin, TEST_MODEL_PROVIDER],
+			as: (server, ctx) => machineOwner(server, ctx),
+			viewport: DESKTOP,
+		},
+		context,
+	);
+	const b = page.browser;
+	try {
+		const world = { t: page.server, owner: page.as, pi: await piOf(page.server) };
+		await sessionsAnswer(world, TWEETS_SCRIPT);
+		const tweets = await newSession(world, "Badlogic tweets");
+		await say(world, tweets, "Check @badlogicgames' tweets every 13 hours and tell me what's new");
+		await sessionsAnswer(world, NEWS_SCRIPT);
+		const news = await newSession(world, "News desk");
+		await say(world, news, "Give me the morning news every day at 7, and a weekly dependency audit, paused for now");
+		await overview(world, (rows) => rows.length === 3 && rows.some((row) => row.runs === 1 && row.lastAt > 0));
+
+		await sharp(b, DESKTOP);
+		await page.open("/?app=pi.coding.app");
+		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 3`);
+		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
+		// A wider rail, as a person drags its border: the longest name fits on its line.
+		const splitter = await b.box("[data-coding-splitter]");
+		await b.drag("[data-coding-splitter]", splitter.x + splitter.width / 2 + 80, splitter.y + splitter.height / 2);
+		await shot(b, "1-rail", await railClip(b));
+
+		const row = `[data-automation-row]:first-child [data-automation-manage]`;
+		await b.click(row);
+		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
+		await b.settled("[data-automation-sheet]");
+		await shot(b, "2-sheet");
+		await b.escape();
+		await b.wait(`document.querySelector("[data-automation-sheet]") === null`);
+
+		await sharp(b, PHONE);
+		await b.reload();
+		await b.click("[data-coding-rail-open]");
+		await b.settled("[data-coding-drawer]");
+		await b.click(`[data-coding-drawer] ${row}`);
+		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
+		await b.settled("[data-automation-sheet]");
+		await shot(b, "3-sheet-phone", await phoneClip(b));
+
+		await sharp(b, DESKTOP);
+		await page.open("/?app=pi.coding.app");
+		await b.click(`[data-automation-row] a[href*="${tweets}"]`);
+		await b.wait(`document.body.textContent.includes("Nothing that needs an answer from you.")`);
+		await b.wait(`document.body.textContent.includes("Schedule: Tweets from @badlogicgames")`);
+		await shot(b, "4-run");
+	} finally {
+		await page.close(context);
+		await rm(plugin, { recursive: true, force: true });
+	}
+});
+
+/** The plugin's own files in a folder of their own (see `e2e.test.ts`). */
+async function pluginCopy(): Promise<string> {
+	const copy = await mkdtemp(join(tmpdir(), "automation-shots-"));
+	for (const name of await readdir(ROOT))
+		if (/\.(ts|tsx|json|md)$/.test(name) && name !== "package-lock.json")
+			await cp(join(ROOT, name), join(copy, name));
+	return copy;
+}
+
+/** The server, its owner and its Pi. */
+type World = { readonly t: TestServer; readonly owner: PagePerson; readonly pi: WorkspaceId };
+
+/** The Pi's root place. */
+function piOf(t: TestServer): Promise<WorkspaceId> {
+	return t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+}
+
+/** Runs `fn` as the owner, over a link signed in as them. */
+async function asOwner<T>(world: World, fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
+	return (await world.t.client(world.owner, context)).root(fn, context);
+}
+
+/** New sessions in Pi start on a faux model answering `answers`. */
+async function sessionsAnswer(world: World, answers: readonly string[]): Promise<void> {
+	const provider = await testModelProvider(
+		world.t,
+		{ workspace: world.pi, by: world.owner, script: answers },
+		context,
+	);
+	const defaults = await until(
+		(await world.t.host.get(OneThing, { kind: SessionDefaultsKind.name }, context)).thing,
+		(id) => id !== "",
+		within("Pi's session defaults", context),
+	);
+	await asOwner(world, async (ctx) => {
+		const ref = await ctx.get(SessionDefaultsKind.contract, {
+			workspace: world.pi,
+			thing: ids.thing(defaults, SessionDefaultsKind),
+		});
+		await withTicks(ref, "edit")!.setFields(
+			{ model: { provider, model: ids.model("faux-1"), thinking: "off" } },
+			ctx,
+		);
+	});
+}
+
+/** A new session in Pi, made by the owner. */
+function newSession(world: World, name: string): Promise<SessionId> {
+	return world.t.host.root(async (ctx) => {
+		const { workspace } = await makeWorkspace(
+			await ctx.get(Things, {}),
+			SessionWorkspace,
+			{ workspace: world.pi, name, input: {}, by: { kind: "person", person: world.owner.person } },
+			ctx,
+		);
+		return sessionOf(workspace);
+	}, context);
+}
+
+/** Sends `text` to session `session`'s agent as the owner. */
+function say(world: World, session: SessionId, text: string): Promise<void> {
+	return asOwner(world, async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent's row", ctx))).rows;
+		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+		const main = (await until(agent.main, (key) => key !== null, within("the agent's main", ctx)))!;
+		const feed = await ctx.get(AgentConversation, { session, conversation: main });
+		await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "followUp", requestId: uuidv7() }, ctx);
+	});
+}
+
+/** Waits until the owners' overview's rows pass `test`. */
+function overview(
+	world: World,
+	test: (rows: readonly { readonly runs: number; readonly lastAt: number }[]) => boolean,
+): Promise<unknown> {
+	return asOwner(world, async (ctx) => {
+		const ref = await ctx.get(AutomationOverview, {});
+		return until(ref.schedules, (value) => test(value.rows), within("the schedules", ctx));
+	});
+}
+
+/** Sizes the page as `viewport` at twice its pixels, so the images stay sharp on a high-density screen. */
+async function sharp(b: Browser, viewport: Viewport): Promise<void> {
+	await b.size(viewport);
+	await b.call("Emulation.setDeviceMetricsOverride", {
+		width: viewport.width,
+		height: viewport.height,
+		deviceScaleFactor: 2,
+		mobile: viewport.phone,
+	});
+}
+
+/** A part of the page, in CSS pixels. */
+type Clip = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+
+/** The rail, from its top to a little below the Automations section (the sessions and Archive under it). */
+async function railClip(b: Browser): Promise<Clip> {
+	const rail = await b.box("[data-coding-sidebar]");
+	const section = await b.box("[data-automation-section]");
+	return { x: rail.x, y: rail.y, width: rail.width, height: section.y + section.height + 135 - rail.y };
+}
+
+/** The phone's screen from its top to a little below the sheet's buttons. */
+async function phoneClip(b: Browser): Promise<Clip> {
+	const sheet = await b.box("[data-automation-sheet]");
+	return { x: 0, y: 0, width: PHONE.width, height: sheet.y + sheet.height + 32 };
+}
+
+/** Saves the page (or its part `clip`) as `<name>.png` in `AUTOMATION_SHOTS`. */
+async function shot(b: Browser, name: string, clip?: Clip): Promise<void> {
+	const { data } = (await b.call("Page.captureScreenshot", {
+		format: "png",
+		...(clip === undefined ? {} : { clip: { ...clip, scale: 1 } }),
+	})) as { readonly data: string };
+	await writeFile(join(SHOTS!, `${name}.png`), Buffer.from(data, "base64"));
+}

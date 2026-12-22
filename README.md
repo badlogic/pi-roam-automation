@@ -5,6 +5,8 @@ what's new"); it makes a schedule in its session with its schedule tools; at eac
 task to the session's main conversation, and the agent's final answer is the run's report. The Pi's owners see every
 schedule in the coding app's rail, under **Automations**.
 
+<img src="docs/1-rail.png" width="384" alt="The coding rail's Automations section: three schedules, when each runs next, one paused">
+
 ## Install
 
 Pi Roam isn't on npm yet. Into a running Pi: **Add plugin** on the Plugins page with this repository's address
@@ -29,6 +31,9 @@ It has no runtime dependencies.
   handoff's new one too): the schedule's name, interval, run number and previous run, then its task. It waits behind a
   run under way (`followUp`). Its request id is the schedule's and the slot's, so a run sent again after a restart is
   placed once.
+
+  ![A run in its session: the schedule's input and the agent's report](docs/4-run.png)
+
 - **Timing:** one timer on the server, armed for the earliest due schedule. A schedule's slots are its next run plus
   whole intervals; a run late by several (Pi was down) runs once, and the next is the first slot after it. A resumed
   schedule doesn't catch up either.
@@ -37,6 +42,12 @@ It has no runtime dependencies.
 - **The rail** (owners only, everyone else sees nothing): each schedule with when it runs next, linking to its
   session; its "…" opens a sheet with its task, interval, last run and last failure, and Pause or Resume, Run now and
   Delete.
+
+  ![A schedule's sheet](docs/2-sheet.png)
+
+  On a phone the rail is in the drawer, and the sheet fills the screen:
+
+  <img src="docs/3-sheet-phone.png" width="390" alt="A schedule's sheet on a phone">
 
 ## With Discord
 
@@ -57,4 +68,6 @@ posted.
 npm install --ignore-scripts
 npm run check
 npm test
+# the README's screenshots, from a real server and page (a Chromium at CHROMIUM_BIN):
+CHROMIUM_BIN=<chromium> AUTOMATION_SHOTS=docs npm test
 ```
