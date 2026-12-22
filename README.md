@@ -7,10 +7,11 @@ schedule in the coding app's rail, under **Automations**.
 
 ## Install
 
-From a terminal on the Pi's machine:
+Pi Roam isn't on npm yet. Into a running Pi: **Add plugin** on the Plugins page with this repository's address
+(`https://github.com/badlogic/pi-roam-automation`), or from a terminal on the Pi's machine:
 
 ```sh
-pi-roam plugin install /path/to/pi-roam-automation
+pi-roam plugin install https://github.com/badlogic/pi-roam-automation
 ```
 
 It has no runtime dependencies.
