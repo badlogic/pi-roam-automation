@@ -9,7 +9,7 @@ final answer is the run's report. The Pi's owners see every schedule in the codi
 
 ## Install
 
-Pi Roam isn't on npm yet. Into a running Pi: **Add plugin** on the Plugins page with this repository's address
+Into a running Pi (Pi Roam 1.11 or newer): **Add plugin** on the Plugins page with this repository's address
 (`https://github.com/badlogic/pi-roam-automation`), or from a terminal on the Pi's machine:
 
 ```sh
