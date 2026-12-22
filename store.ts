@@ -1,0 +1,281 @@
+// The schedules' store on the server (`AutomationStore`, one per Pi: empty params, so it lives as long as the server)
+// and their runs. One table keeps every schedule; a live query of the earliest due ones arms one timer, and each
+// schedule due runs (`runs.ts`): its task sent to its session's main conversation. The store checks no caller: a call
+// names its scope (`Scope`), the agents' object the calling session, the owners' object any.
+
+import {
+	and,
+	bool,
+	type Ctx,
+	type EpochMs,
+	EpochMs as EpochMsSchema,
+	epochNow,
+	epochOf,
+	eq,
+	type FacetHost,
+	int,
+	invalid,
+	lte,
+	type PiRoamPrincipal,
+	query,
+	SessionId,
+	str,
+	type Tx,
+	uuidv7,
+} from "@earendil-works/pi-roam/v1";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { AutomationStore, type Scope } from "./own.server.ts";
+import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
+import { automationPlugin } from "./plugin.ts";
+import { type RunKind, runSchedule } from "./runs.ts";
+import { nextSlot } from "./slots.ts";
+
+/** A schedule's id as a column: a column takes no bounds (the schema's are the arguments'). */
+const ScheduleColumn = str<ScheduleId>();
+
+/** One row per schedule (see `ScheduleRow`). */
+const Schedules = automationPlugin.table("schedules", {
+	version: 1,
+	columns: {
+		schedule: ScheduleColumn,
+		session: SessionId,
+		name: str(),
+		prompt: str(),
+		every: int(),
+		paused: bool(),
+		nextAt: EpochMsSchema,
+		lastAt: EpochMsSchema,
+		runs: int(),
+		lastError: str(),
+		madeAt: EpochMsSchema,
+	},
+	key: ["schedule"],
+	indexes: { by_due: ["paused", "nextAt"], by_next: ["nextAt"], by_session: ["session", "madeAt"] },
+});
+
+/** How many of the earliest due schedules the timer looks at: one more than may be running at once is never needed. */
+const DUE_WINDOW = 50;
+
+/** How many due schedules one wake runs at most; the rest at the next wake, right after. */
+const DUE_PAGE = 100;
+
+/** A timer's longest delay: `setTimeout` takes at most a signed 32-bit number of milliseconds. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
+
+/** Serves `AutomationStore` on `host`. */
+export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(AutomationStore, (_params, self) => {
+		const schedules = self.table(Schedules);
+		const runtime = self.registry(ServerRuntime);
+		// Index `by_session`: the session fixed, then `madeAt`.
+		const ofSession = (session: SessionId) =>
+			query(Schedules)
+				.where((row) => eq(row.session, session))
+				.orderBy((row) => row.madeAt, "asc");
+		// Index `by_due`: not paused, the earliest first.
+		const dueQuery = query(Schedules)
+			.where((row) => eq(row.paused, false))
+			.orderBy((row) => row.nextAt, "asc");
+		const due = self.query(schedules, dueQuery, DUE_WINDOW);
+		// Index `by_next`: every schedule, the next to run first; one more than shown says there are more.
+		const all = self.query(
+			schedules,
+			query(Schedules).orderBy((row) => row.nextAt, "asc"),
+			OVERVIEW_MAX + 1,
+		);
+		/** The schedules running now: one runs once at a time. */
+		const running = new Set<ScheduleId>();
+		const timer = self.open(
+			async () => ({ handle: undefined as ReturnType<typeof setTimeout> | undefined }),
+			(slot) => clearTimeout(slot.handle),
+		);
+		/** The attempt's context, for work no call carries (a timer's wake), once live. */
+		const live = new Promise<Ctx<PiRoamPrincipal>>((resolve) =>
+			self.onLive(async (ctx) => {
+				resolve(ctx);
+				await untilAborted(ctx);
+			}),
+		);
+
+		/** Arms the timer for the earliest of `rows` not running now (none: no timer). */
+		const arm = (rows: readonly ScheduleRow[]) => {
+			const slot = timer.value;
+			clearTimeout(slot.handle);
+			slot.handle = undefined;
+			const next = rows.find((row) => !running.has(row.schedule));
+			if (next === undefined) return;
+			const delay = Math.min(Math.max(next.nextAt - Date.now(), 0), TIMER_MAX_MS);
+			slot.handle = setTimeout(() => void wake(), delay);
+		};
+
+		/** Runs every schedule due now that isn't running, each on its own; the timer follows the due rows again. */
+		const wake = async () => {
+			const ctx = await live;
+			if (ctx.abortSignal?.aborted === true) return;
+			const now = epochNow();
+			const page = await self.tx(
+				(tx) =>
+					tx.page(
+						schedules,
+						query(Schedules).where((row) => and(eq(row.paused, false), lte(row.nextAt, now))),
+						DUE_PAGE,
+					),
+				ctx,
+			);
+			for (const row of page.items) start(row, { kind: "slot", due: row.nextAt }, ctx);
+			arm(due.value);
+		};
+
+		/** Runs `row` once (`kind`), unless it runs now; the timer is armed again when it ends. */
+		const start = (row: ScheduleRow, kind: RunKind, ctx: Ctx<PiRoamPrincipal>) => {
+			if (running.has(row.schedule)) return;
+			running.add(row.schedule);
+			void runSchedule(row, kind, { runtime: runtime.value, ran }, ctx).finally(() => {
+				running.delete(row.schedule);
+				// An attempt that ended (a reload) closed its timer: its successor arms its own.
+				if (ctx.abortSignal?.aborted !== true) arm(due.value);
+			});
+		};
+
+		/**
+		 * Writes how run `kind` of `schedule` went (`error`: `""` for sent), at `at`: its count and times, and for a slot's
+		 * run the next slot after `at`, unless the schedule's next run changed meanwhile (a change, a resume). `gone`: the
+		 * session is no more, the schedule goes with it.
+		 */
+		const ran = (
+			schedule: ScheduleId,
+			kind: RunKind,
+			outcome: { readonly error: string; readonly gone: boolean },
+			ctx: Ctx<PiRoamPrincipal>,
+		) =>
+			self.tx(async (tx) => {
+				const row = await tx.get(schedules, { schedule });
+				if (row === undefined) return;
+				if (outcome.gone) {
+					tx.delete(schedules, { schedule });
+					return;
+				}
+				const at = epochNow();
+				const moved = kind.kind === "slot" && row.nextAt === kind.due;
+				tx.update(
+					schedules,
+					{ schedule },
+					{
+						lastAt: at,
+						runs: row.runs + 1,
+						lastError: outcome.error,
+						...(moved ? { nextAt: epochOf(nextSlot(kind.due, row.every, at)) } : {}),
+					},
+				);
+			}, ctx);
+
+		// Its current rows first, then each change: a schedule made, changed, paused or run moves the timer.
+		self.on(due, ({ value }) => arm(value));
+
+		/** Schedule `schedule` within `scope`, in `tx`; refused as unknown outside it. */
+		const inScope = async (tx: Tx, schedule: ScheduleId, scope: Scope): Promise<ScheduleRow> => {
+			const row = await tx.get(schedules, { schedule });
+			if (row === undefined || (scope.kind === "session" && row.session !== scope.session))
+				throw noSchedule(schedule);
+			return row;
+		};
+
+		/** Sets `fields` of schedule `schedule` within `scope`; answers the row as it is then. */
+		const update = (
+			schedule: ScheduleId,
+			scope: Scope,
+			fields: (row: ScheduleRow, now: EpochMs) => Partial<ScheduleRow>,
+			ctx: Ctx<PiRoamPrincipal>,
+		) =>
+			self.tx(async (tx) => {
+				const row = await inScope(tx, schedule, scope);
+				const changed = fields(row, epochNow());
+				tx.update(schedules, { schedule }, changed);
+				return { ...row, ...changed };
+			}, ctx);
+
+		return {
+			all: self.derive([all], ([rows]) => ({ rows: rows.slice(0, OVERVIEW_MAX), more: rows.length > OVERVIEW_MAX })),
+			make: ({ session, name, prompt, every, first }, ctx) =>
+				self.tx(async (tx) => {
+					const own = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
+					if (own.items.length >= SCHEDULES_MAX)
+						throw invalid(
+							"args",
+							`automation: this session has ${SCHEDULES_MAX} schedules already, the most it may have: remove one first`,
+						);
+					const row: ScheduleRow = {
+						schedule: uuidv7() as ScheduleId,
+						session,
+						name,
+						prompt,
+						every,
+						paused: false,
+						nextAt: first,
+						lastAt: epochOf(0),
+						runs: 0,
+						lastError: "",
+						madeAt: epochNow(),
+					};
+					tx.put(schedules, row);
+					return row;
+				}, ctx),
+			ofSession: ({ session }, ctx) =>
+				self.tx(async (tx) => (await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items, ctx),
+			change: ({ schedule, scope, name, prompt, every, next }, ctx) =>
+				update(
+					schedule,
+					scope,
+					(_row, now) => ({
+						...(name === undefined ? {} : { name }),
+						...(prompt === undefined ? {} : { prompt }),
+						...(every === undefined ? {} : { every }),
+						// A new interval without a new next run: the next run one new interval from now.
+						...(next !== undefined
+							? { nextAt: next }
+							: every !== undefined
+								? { nextAt: epochOf(now + every * 60_000) }
+								: {}),
+					}),
+					ctx,
+				),
+			pause: ({ schedule, scope }, ctx) => update(schedule, scope, () => ({ paused: true }), ctx),
+			// Its runs missed while paused aren't caught up: the next one is the first slot after now.
+			resume: ({ schedule, scope }, ctx) =>
+				update(
+					schedule,
+					scope,
+					(row, now) => ({
+						paused: false,
+						...(row.nextAt <= now ? { nextAt: epochOf(nextSlot(row.nextAt, row.every, now)) } : {}),
+					}),
+					ctx,
+				),
+			run: async ({ schedule, scope }, ctx) => {
+				const row = await self.tx((tx) => inScope(tx, schedule, scope), ctx);
+				// Not waited for: the agents asking run in the session it wakes, and their run must not wait on its next.
+				start(row, { kind: "now", at: epochNow() }, await live);
+				return row;
+			},
+			remove: ({ schedule, scope }, ctx) =>
+				self.tx(async (tx) => {
+					await inScope(tx, schedule, scope);
+					tx.delete(schedules, { schedule });
+					return null;
+				}, ctx),
+		};
+	});
+}
+
+/** The refusal of a schedule the caller has no such schedule as. */
+function noSchedule(schedule: ScheduleId) {
+	return invalid("args", `automation: no schedule ${schedule} here (list shows this session's schedules)`);
+}
+
+/** Resolves once `ctx` is aborted (the attempt ended). */
+function untilAborted(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	const signal = ctx.abortSignal;
+	if (signal === undefined) return new Promise(() => {});
+	if (signal.aborted) return Promise.resolve();
+	return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+}

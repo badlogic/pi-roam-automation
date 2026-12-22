@@ -1,0 +1,59 @@
+# Automation
+
+Schedules that wake a session's agent on a timer. You ask the agent ("check my tweets every 13 hours and tell me
+what's new"); it makes a schedule in its session with its schedule tools; at each run the plugin sends the schedule's
+task to the session's main conversation, and the agent's final answer is the run's report. The Pi's owners see every
+schedule in the coding app's rail, under **Automations**.
+
+## Install
+
+From a terminal on the Pi's machine:
+
+```sh
+pi-roam plugin install /path/to/pi-roam-automation
+```
+
+It has no runtime dependencies.
+
+## How it works
+
+- **Tools** (`badlogic__automation__tools__<verb>`, behind code mode, the main conversation's only): `schedule({ name,
+  prompt, every, first? })`, `list()`, `change({ schedule, name?, prompt?, every?, next? })`, `pause`, `resume`,
+  `run` (once now, its next run kept) and `remove` (`{ schedule }`). They act on the calling session's schedules alone;
+  another session's is refused as unknown. `every` is a whole number and `m`, `h` or `d` (`"90m"`, `"13h"`, `"1d"`),
+  15 minutes to 365 days; `first` and `next` are ISO date-times with a zone. At most 20 schedules a session.
+- **The tools kind** (`badlogic.automation.tools`, one of the agent tools): seeded in Pi, one switch per tool, in a
+  place's Settings under Agent tools.
+- **A run** sends, as the plugin (author `Schedule: <name>`), to the session's main conversation of the moment (a
+  handoff's new one too): the schedule's name, interval, run number and previous run, then its task. It waits behind a
+  run under way (`followUp`). Its request id is the schedule's and the slot's, so a run sent again after a restart is
+  placed once.
+- **Timing:** one timer on the server, armed for the earliest due schedule. A schedule's slots are its next run plus
+  whole intervals; a run late by several (Pi was down) runs once, and the next is the first slot after it. A resumed
+  schedule doesn't catch up either.
+- **Sessions archived or removed:** an archived session's runs are skipped (its schedule says "the session is
+  archived"); a removed session's schedule goes at its next run.
+- **The rail** (owners only, everyone else sees nothing): each schedule with when it runs next, linking to its
+  session; its "…" opens a sheet with its task, interval, last run and last failure, and Pause or Resume, Run now and
+  Delete.
+
+## With Discord
+
+A schedule made in a Discord channel's session (`badlogic.discord`) reports to the channel: the Discord plugin posts
+the answer of every run whose input isn't only from people writing in Pi, and a schedule's input is the automation
+plugin's. Ask for the schedule in the channel itself (or in the channel's session in Pi). To report to Discord from
+another session, the scheduled task can message the channel's session through agent to agent: that agent's answer is
+posted.
+
+## Limits
+
+- Schedules wake their own session's main conversation; a subagent (a Discord thread's) can't make one.
+- The overview is the owners'; other people see a session's schedules only through its agent.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run check
+npm test
+```

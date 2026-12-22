@@ -1,0 +1,130 @@
+// The coding rail's Automations section, for the Pi's owners: every schedule (`AutomationOverview`), the next to run
+// first, each a link to the session it wakes with when it runs next, and a button opening its sheet (`ScheduleSheet`).
+// Nothing at all, its label neither, while there is no schedule or the reader is no owner (the overview refuses them):
+// so it draws its own label, as Pinned does, rather than the registry's title, which is drawn whatever a section draws.
+// The hold is the rail's for the app's life: the rail stays mounted, also in a phone's closed drawer.
+
+import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	CalendarMonthIcon,
+	ErrorLine,
+	MoreHorizIcon,
+	type Target,
+	useHeld,
+	useLinks,
+	useMessages,
+	useSheet,
+} from "@earendil-works/pi-roam/v1/web";
+import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
+import { memo, useEffect, useId, useState } from "react";
+import { messages } from "./messages.ts";
+import { AutomationOverview, type ScheduleRow } from "./own.ts";
+import { automationPlugin } from "./plugin.ts";
+import { type OverviewCalls, ScheduleSheet } from "./schedule-sheet.tsx";
+
+/** What the section reads of the overview. */
+const READ = ["schedules"] as const;
+
+/** The section's entry in `CodingRailSections`: below Pinned (10), above Places (50). */
+export const AUTOMATIONS_SECTION: CodingRailSection = {
+	slot: "body",
+	part: automationPlugin.id("automations"),
+	order: 20,
+	component: AutomationsSection,
+};
+
+/** The section (see the file's head). */
+function AutomationsSection(_props: { readonly root: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const label = useId();
+	const hold = useHeld(AutomationOverview, {}, READ);
+	const now = useMinuteClock();
+	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
+	if (hold.kind !== "ready") return null;
+	const { rows, more } = hold.held.data.schedules;
+	if (rows.length === 0) return null;
+	return (
+		<SideNavigation.Root aria-labelledby={label} data-automation-section="">
+			<SideNavigation.Group aria-labelledby={label} role="group">
+				<SideNavigation.GroupLabel id={label}>{t("automations")}</SideNavigation.GroupLabel>
+				<SideNavigation.List>
+					{rows.map((row) => (
+						<ScheduleItem key={row.schedule} now={now} overview={hold.held.plain} row={row} />
+					))}
+				</SideNavigation.List>
+				{more ? <ErrorLine text={t("more")} /> : null}
+			</SideNavigation.Group>
+		</SideNavigation.Root>
+	);
+}
+
+/** One schedule's row: a link to its session, when it runs next, and its sheet's button. */
+const ScheduleItem = memo(function ScheduleItem({
+	row,
+	now,
+	overview,
+}: {
+	readonly row: ScheduleRow;
+	readonly now: number;
+	readonly overview: OverviewCalls;
+}) {
+	const { t } = useMessages(messages);
+	const links = useLinks();
+	const sheet = useSheet();
+	// Cast: a session is a workspace, by the same id.
+	const target: Target = { kind: "workspace", workspace: row.session as unknown as WorkspaceId };
+	return (
+		<SideNavigation.Item data-automation-row={row.schedule}>
+			<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+				<SideNavigation.Link
+					href={links.href(target)}
+					iconStart={<CalendarMonthIcon />}
+					onClick={(event) => {
+						if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+						event.preventDefault();
+						links.open(target);
+					}}
+					style={{ flex: 1, minWidth: 0 }}
+				>
+					<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
+					<span data-automation-when="" style={{ marginInlineStart: "auto", opacity: 0.6, paddingInlineStart: 8 }}>
+						{row.paused ? t("paused") : <Until ms={row.nextAt - now} />}
+					</span>
+				</SideNavigation.Link>
+				<IconButton
+					aria-label={t("manage", row.name)}
+					data-automation-manage={row.schedule}
+					hierarchy="tertiary"
+					onClick={() => sheet.open("schedule")}
+				>
+					<MoreHorizIcon />
+				</IconButton>
+			</div>
+			{sheet.isOpen("schedule") ? (
+				<ScheduleSheet onClose={sheet.close} overview={overview} row={row} target={target} />
+			) : null}
+		</SideNavigation.Item>
+	);
+});
+
+/** How long until a run `ms` from now, in its largest whole unit; "due now" once it is due. */
+function Until({ ms }: { readonly ms: number }) {
+	const { t } = useMessages(messages);
+	if (ms <= 0) return t("dueNow");
+	const minutes = Math.ceil(ms / 60_000);
+	if (minutes < 60) return t("inMinutes", minutes);
+	const hours = Math.round(minutes / 60);
+	if (hours < 48) return t("inHours", hours);
+	return t("inDays", Math.round(hours / 24));
+}
+
+/** The time now, renewed each half minute while the section is mounted: the rows' "in 3h" stays current. */
+function useMinuteClock(): number {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
+	return now;
+}
