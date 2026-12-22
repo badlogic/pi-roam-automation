@@ -35,9 +35,10 @@ export const PROMPT_MAX = 20_000;
 export const SCHEDULES_MAX = 20;
 
 /**
- * A schedule as the store keeps it: the session it wakes, its name and task (`prompt`), its interval in minutes,
- * whether it is paused, its next run's time, its last run's (0: never), how many runs it made, why its last run failed
- * (`""`: it didn't) and when it was made.
+ * A schedule as the store keeps it: the session it wakes, its name and task (`prompt`), its interval in minutes
+ * (`ONCE`, 0: a one-off), whether it is paused, its next run's time (`NO_RUN`, 0: none, a one-off that ran and is
+ * done), its last run's (0: never), how many runs it made, why its last run failed (`""`: it didn't) and when it was
+ * made.
  */
 export const ScheduleRow = obj({
 	schedule: ScheduleId,
@@ -57,16 +58,19 @@ export const ScheduleRow = obj({
 export type ScheduleRow = Static<typeof ScheduleRow>;
 
 /**
- * A schedule as the agents see it: its times as ISO date-times (`last` null: never run), its interval as they write it
- * ("13h"), its last failure (null: none).
+ * A schedule as the agents see it: when it runs in words (`when`: "every 13h", "once at <time>", "ran once at <time>"),
+ * its times as ISO date-times (`next` null: none, a one-off that is done; `last` null: never run), its interval as they
+ * write it ("13h"; null: a one-off), whether it is a one-off that ran (`done`), its last failure (null: none).
  */
 export const AgentSchedule = obj({
 	schedule: ScheduleId,
 	name: str(),
 	prompt: str(),
-	every: str(),
+	when: str(),
+	every: union([str(), nul()]),
 	paused: bool(),
-	next: str(),
+	done: bool(),
+	next: union([str(), nul()]),
 	last: union([str(), nul()]),
 	runs: int(),
 	lastError: union([str(), nul()]),
@@ -92,18 +96,18 @@ const OneSchedule = obj({ schedule: ScheduleId });
 
 /**
  * The schedules of the calling session, for its own worker alone (the agents' tools; admitted with the session):
- * `schedule` makes one (its first run at `first`, else one interval from now), `list` answers them, `change` sets what
- * it is given, `pause`, `resume` and `run` (now, once, its next run kept) act on one, `remove` deletes one. Another
- * session's schedule is refused as unknown.
+ * `schedule` makes one (with `every` its first run at `first`, else one interval from now; without, a one-off at
+ * `first`), `list` answers them, `change` sets what it is given, `pause`, `resume` and `run` (now, once, its next run
+ * kept) act on one, `remove` deletes one. Another session's schedule is refused as unknown.
  */
 export const AutomationAgents = automationPlugin.remote("agents", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	state: {},
 	methods: {
-		schedule: method(obj({ name: Name, prompt: Prompt, every: EveryText, first: opt(TimeText) }), AgentSchedule),
+		schedule: method(obj({ name: Name, prompt: Prompt, every: opt(EveryText), first: opt(TimeText) }), AgentSchedule),
 		list: method(obj({}), obj({ schedules: arr(AgentSchedule) })),
 		change: method(
 			obj({

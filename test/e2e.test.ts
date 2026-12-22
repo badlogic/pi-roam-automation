@@ -1,7 +1,9 @@
 // The plugin end to end: a real Pi Roam server with this plugin and a faux model. A session's agent schedules a task
 // due at once with its tools; the server sends the task to the session as the plugin's input, the agent answers it,
-// and the schedule moves to its next slot. The owners' overview lists it and runs, pauses, resumes and deletes it; a
-// person who is no owner is refused; another session's agent can't touch it. One server per case.
+// and the schedule moves to its next slot. A one-off runs once at its time and stays done; run now runs it again, a
+// resume is refused, and the agent's change moves it or makes it repeat. The owners' overview lists it and runs, pauses,
+// resumes and deletes it; a person who is no owner is refused; another session's agent can't touch it. One server per
+// case.
 
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -182,6 +184,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	delete process.env.AUTOMATION_ONCE_LEAD_MS;
 	await t?.close(context);
 	if (plugin !== undefined) await rm(plugin, { recursive: true, force: true });
 });
@@ -221,6 +224,95 @@ it("lets the owners run, pause, resume and delete any schedule", async () => {
 	assert.equal(resumed!.nextAt, row!.nextAt);
 	await as(owner, async (ctx) => (await ctx.get(AutomationOverview, {})).remove({ schedule }, ctx));
 	await overview((rows) => rows.length === 0, "deleted");
+});
+
+/** A code mode answer making the one-off "Reminder", due 1.5 s from when it runs. */
+const REMINDER = script(
+	"return await tools.badlogic__automation__tools__schedule({ name: 'Reminder', prompt: 'Remind me to call Ann', " +
+		"first: new Date(Date.now() + 1500).toISOString() });",
+);
+
+/** Session `session`'s main conversation once `test` holds of its entries. */
+function entriesOf(session: SessionId, test: (entries: readonly EntryRecord[]) => boolean, what: string) {
+	return onMain(session, async (feed, ctx) => {
+		const read = withTicks(feed, "read")!;
+		const view = (await until(
+			read.view,
+			(value) => test((value as ConversationView | null)?.entries ?? []),
+			within(what, ctx),
+		)) as ConversationView | null;
+		return view?.entries ?? [];
+	});
+}
+
+it("runs a one-off once at its time and keeps it done: run now runs it again, resume is refused", async () => {
+	// The tests' lead: a one-off may be set half a second ahead (the agents' is a minute).
+	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
+	await sessionsAnswer([REMINDER, "Scheduled.", "Reminder: call Ann.", "Reminder again: call Ann."]);
+	const session = await newSession("Reminders");
+	await say(session, "Remind me in a bit to call Ann");
+	const [made] = await overview((rows) => rows.length === 1, "the one-off made");
+	assert.equal(made!.every, 0);
+	assert.equal(made!.runs, 0);
+	const [input] = await pluginInputs(session, 1);
+	const text = JSON.stringify(input!.model);
+	assert.match(text, /Scheduled task \\"Reminder\\"/);
+	assert.match(text, /one-off task, previous run none/);
+	assert.doesNotMatch(text, /every|run 1/);
+	const [ran] = await overview((rows) => rows[0]?.runs === 1, "the one-off's run");
+	// Done: no next run, and it ran at its time, not when it was made.
+	assert.equal(ran!.nextAt, 0);
+	assert.equal(ran!.lastError, "");
+	assert.ok(ran!.lastAt >= made!.madeAt + 1000, `ran ${ran!.lastAt - made!.madeAt} ms after it was made`);
+	// The schedule tool's answer said when it runs.
+	const entries = await entriesOf(session, (all) => all.length > 0, "the schedule tool's answer");
+	assert.match(JSON.stringify(entries), /once at 20\d\d-/);
+	const schedule = ran!.schedule;
+	await as(owner, async (ctx) => (await ctx.get(AutomationOverview, {})).run({ schedule }, ctx));
+	await pluginInputs(session, 2);
+	const [again] = await overview((rows) => rows[0]?.runs === 2, "run now on the done one-off");
+	assert.equal(again!.nextAt, 0);
+	await assert.rejects(
+		as(owner, async (ctx) => (await ctx.get(AutomationOverview, {})).resume({ schedule }, ctx)),
+		/one-off that ran and is done/,
+	);
+	await assert.rejects(
+		as(owner, async (ctx) => (await ctx.get(AutomationOverview, {})).pause({ schedule }, ctx)),
+		/one-off that ran and is done/,
+	);
+	// Still done, run twice: nothing ran it by itself.
+	assert.equal((await pluginInputs(session, 2)).length, 2);
+	const [after] = await overview((rows) => rows.length === 1, "the one-off kept");
+	assert.equal(after!.runs, 2);
+	assert.equal(after!.nextAt, 0);
+	assert.equal(after!.paused, false);
+});
+
+it("moves a done one-off to a new time, where it runs again, and makes it repeat with an interval", async () => {
+	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
+	const tools = "tools.badlogic__automation__tools__";
+	const mine = `(await ${tools}list({})).schedules[0].schedule`;
+	await sessionsAnswer([
+		REMINDER,
+		"Scheduled.",
+		script(`return await ${tools}change({ schedule: ${mine}, next: new Date(Date.now() + 1500).toISOString() });`),
+		"Moved.",
+		script(`return await ${tools}change({ schedule: ${mine}, every: '1h' });`),
+		"Repeats now.",
+	]);
+	const session = await newSession("Reminders");
+	await say(session, "Remind me in a bit to call Ann");
+	await pluginInputs(session, 2);
+	const before = Date.now();
+	const [repeating] = await overview((rows) => rows[0]?.every === 60, "the one-off repeating");
+	assert.equal(repeating!.runs, 2);
+	assert.ok(repeating!.nextAt > before + 58 * MINUTE, `nextAt ${repeating!.nextAt}`);
+	const entries = await entriesOf(
+		session,
+		(all) => JSON.stringify(all).includes("Repeats now."),
+		"the agent's last answer",
+	);
+	assert.match(JSON.stringify(entries), /every 1h/);
 });
 
 it("refuses the overview to a person who is no owner", async () => {

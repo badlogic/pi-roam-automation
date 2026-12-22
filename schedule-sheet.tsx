@@ -1,5 +1,6 @@
-// One schedule's sheet, from its row in the rail's Automations section: its task, interval, next and last run and its
-// last failure, and Open session, Pause or Resume, Run now and Delete (asked in place). The owners' overview makes the
+// One schedule's sheet, from its row in the rail's Automations section: its task, interval and next run (a one-off:
+// "Runs once at …", or "Ran once at …" once done), last run and its last failure, and Open session, Pause or Resume
+// (none for a one-off that is done), Run now and Delete (asked in place). The owners' overview makes the
 // calls; each refusal shows in the sheet.
 
 import { Button, KeyValue, Stack, Text } from "@earendil-works/elanor-react";
@@ -15,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "./messages.ts";
 import type { ScheduleId, ScheduleRow } from "./own.ts";
-import { everyText } from "./slots.ts";
+import { everyText, isDone, ONCE } from "./slots.ts";
 
 /** The overview's calls on one schedule (`AutomationOverview`'s methods, as the page's reference gives them). */
 type Call = (args: { readonly schedule: ScheduleId }, ctx: Context) => Promise<null>;
@@ -44,16 +45,32 @@ export function ScheduleSheet({
 	const links = useLinks();
 	const action = useAction();
 	const schedule = row.schedule;
+	const done = isDone(row.nextAt);
 	return (
 		<SheetFrame onClose={onClose} title={row.name}>
 			<Stack data-automation-sheet={schedule} gap="medium">
 				<KeyValue.Grid>
 					<KeyValue.Key>{t("task")}</KeyValue.Key>
 					<KeyValue.Value style={{ whiteSpace: "pre-wrap" }}>{row.prompt}</KeyValue.Value>
-					<KeyValue.Key>{t("every")}</KeyValue.Key>
-					<KeyValue.Value>{everyText(row.every)}</KeyValue.Value>
-					<KeyValue.Key>{t("next")}</KeyValue.Key>
-					<KeyValue.Value>{row.paused ? t("paused") : timeText(row.nextAt)}</KeyValue.Value>
+					{row.every === ONCE ? (
+						<>
+							<KeyValue.Key>{t("when")}</KeyValue.Key>
+							<KeyValue.Value data-automation-once="">
+								{done
+									? t("ranOnce", timeText(row.lastAt))
+									: row.paused
+										? `${t("runsOnce", timeText(row.nextAt))} (${t("paused")})`
+										: t("runsOnce", timeText(row.nextAt))}
+							</KeyValue.Value>
+						</>
+					) : (
+						<>
+							<KeyValue.Key>{t("every")}</KeyValue.Key>
+							<KeyValue.Value>{everyText(row.every)}</KeyValue.Value>
+							<KeyValue.Key>{t("next")}</KeyValue.Key>
+							<KeyValue.Value>{row.paused ? t("paused") : timeText(row.nextAt)}</KeyValue.Value>
+						</>
+					)}
 					<KeyValue.Key>{t("last")}</KeyValue.Key>
 					<KeyValue.Value>{row.lastAt === 0 ? t("never") : timeText(row.lastAt)}</KeyValue.Value>
 					<KeyValue.Key>{t("runs")}</KeyValue.Key>
@@ -72,16 +89,18 @@ export function ScheduleSheet({
 					>
 						{t("openSession")}
 					</Button>
-					<Button
-						data-automation-toggle=""
-						hierarchy="secondary"
-						onClick={() =>
-							action.run((ctx) => (row.paused ? overview.resume : overview.pause)({ schedule }, ctx))
-						}
-						pending={action.pending}
-					>
-						{row.paused ? t("resume") : t("pause")}
-					</Button>
+					{done ? null : (
+						<Button
+							data-automation-toggle=""
+							hierarchy="secondary"
+							onClick={() =>
+								action.run((ctx) => (row.paused ? overview.resume : overview.pause)({ schedule }, ctx))
+							}
+							pending={action.pending}
+						>
+							{row.paused ? t("resume") : t("pause")}
+						</Button>
+					)}
 					<Button
 						data-automation-run=""
 						hierarchy="secondary"

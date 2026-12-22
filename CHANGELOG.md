@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Added
+
+- One-off schedules: `schedule` with `first` alone runs once at that time (a minute to a year ahead), for reminders,
+  follow-ups and waiting on others. After its run it is done: kept, shown with the time it ran, never run again by
+  itself; run now runs it once more, resume is refused, `change` moves it (it runs again) or makes it repeat. The tools
+  answer when a schedule runs (`when`: "every 13h", "once at …", "ran once at …"); the rail shows "once, in 2h" and
+  "done", done ones last.
+
 ## [0.1.0]
 
 ### Added

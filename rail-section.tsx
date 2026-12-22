@@ -1,11 +1,12 @@
 // The coding rail's Automations section, for the Pi's owners: every schedule (`AutomationOverview`), the next to run
-// first, each a link to the session it wakes with when it runs next, and a button opening its sheet (`ScheduleSheet`).
+// first and one-offs that are done last (muted), each a link to the session it wakes with when it runs next ("in 3h",
+// "once, in 2h", "done"), and a button opening its sheet (`ScheduleSheet`).
 // Nothing at all, its label neither, while there is no schedule or the reader is no owner (the overview refuses them):
 // so it draws its own label, as Pinned does, rather than the registry's title, which is drawn whatever a section draws.
 // The hold is the rail's for the app's life: the rail stays mounted, also in a phone's closed drawer.
 
 import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { MessagesOf, Translator, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
 	ErrorLine,
@@ -22,6 +23,7 @@ import { messages } from "./messages.ts";
 import { AutomationOverview, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
 import { type OverviewCalls, ScheduleSheet } from "./schedule-sheet.tsx";
+import { isDone, ONCE } from "./slots.ts";
 
 /** What the section reads of the overview. */
 const READ = ["schedules"] as const;
@@ -44,12 +46,14 @@ function AutomationsSection(_props: { readonly root: WorkspaceId }) {
 	if (hold.kind !== "ready") return null;
 	const { rows, more } = hold.held.data.schedules;
 	if (rows.length === 0) return null;
+	// The overview's order is the next run's; a done one-off has none (0), so it would come first.
+	const shown = [...rows.filter((row) => !isDone(row.nextAt)), ...rows.filter((row) => isDone(row.nextAt))];
 	return (
 		<SideNavigation.Root aria-labelledby={label} data-automation-section="">
 			<SideNavigation.Group aria-labelledby={label} role="group">
 				<SideNavigation.GroupLabel id={label}>{t("automations")}</SideNavigation.GroupLabel>
 				<SideNavigation.List>
-					{rows.map((row) => (
+					{shown.map((row) => (
 						<ScheduleItem key={row.schedule} now={now} overview={hold.held.plain} row={row} />
 					))}
 				</SideNavigation.List>
@@ -74,8 +78,9 @@ const ScheduleItem = memo(function ScheduleItem({
 	const sheet = useSheet();
 	// Cast: a session is a workspace, by the same id.
 	const target: Target = { kind: "workspace", workspace: row.session as unknown as WorkspaceId };
+	const done = isDone(row.nextAt);
 	return (
-		<SideNavigation.Item data-automation-row={row.schedule}>
+		<SideNavigation.Item data-automation-done={done ? "" : undefined} data-automation-row={row.schedule}>
 			<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
 				<SideNavigation.Link
 					href={links.href(target)}
@@ -85,11 +90,11 @@ const ScheduleItem = memo(function ScheduleItem({
 						event.preventDefault();
 						links.open(target);
 					}}
-					style={{ flex: 1, minWidth: 0 }}
+					style={{ flex: 1, minWidth: 0, ...(done ? { opacity: 0.55 } : {}) }}
 				>
 					<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
 					<span data-automation-when="" style={{ marginInlineStart: "auto", opacity: 0.6, paddingInlineStart: 8 }}>
-						{row.paused ? t("paused") : <Until ms={row.nextAt - now} />}
+						<When now={now} row={row} />
 					</span>
 				</SideNavigation.Link>
 				<IconButton
@@ -108,9 +113,17 @@ const ScheduleItem = memo(function ScheduleItem({
 	);
 });
 
-/** How long until a run `ms` from now, in its largest whole unit; "due now" once it is due. */
-function Until({ ms }: { readonly ms: number }) {
+/** When schedule `row` runs as of `now`: "done", "paused", "in 3h", or for a one-off "once, in 3h". */
+function When({ row, now }: { readonly row: ScheduleRow; readonly now: number }) {
 	const { t } = useMessages(messages);
+	if (isDone(row.nextAt)) return t("done");
+	if (row.paused) return t("paused");
+	const until = untilText(row.nextAt - now, t);
+	return row.every === ONCE ? t("once", until) : until;
+}
+
+/** How long until a run `ms` from now, in its largest whole unit; "due now" once it is due. */
+function untilText(ms: number, t: Translator<typeof messages.namespace, MessagesOf<typeof messages>>): string {
 	if (ms <= 0) return t("dueNow");
 	const minutes = Math.ceil(ms / 60_000);
 	if (minutes < 60) return t("inMinutes", minutes);

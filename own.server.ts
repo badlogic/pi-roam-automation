@@ -33,17 +33,22 @@ const InScope = obj({ schedule: ScheduleId, scope: Scope });
 /**
  * The schedules, one store per Pi (empty params: it lives as long as the server), and their runs: each due schedule's
  * task is sent to its session's main conversation (`store.ts`). `all` lists every schedule live; `make` makes one in
- * a session (at most `SCHEDULES_MAX` each), `ofSession` answers a session's; `change` sets what it is given (a new
- * interval without a new next run: the next run one interval from now); `pause`, `resume` (its next run the first slot
- * after now), `run` (now, once, its next run kept) and `remove` act on one. It checks no caller: `AutomationAgents`
+ * a session (at most `SCHEDULES_MAX` each; `every` `ONCE` for a one-off at `first`), `ofSession` answers a session's;
+ * `change` sets what it is given (a new interval without a new next run: the next run one interval from now; a new
+ * next run of a one-off that is done: it runs again then); `pause` and `resume` (its next run the first slot after now)
+ * act on one, refusing a one-off that is done; `run` (now, once, its next run kept: a done one-off stays done) and
+ * `remove` act on one. A one-off's run set by `make` or `change` is at `soonest` or later. It checks no caller: `AutomationAgents`
  * scopes the agents' calls to their session, `AutomationOverview` admits owners.
  */
 export const AutomationStore = automationPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		all: Overview,
-		make: method(obj({ session: SessionId, name: str(), prompt: str(), every: int(), first: EpochMs }), ScheduleRow),
+		make: method(
+			obj({ session: SessionId, name: str(), prompt: str(), every: int(), first: EpochMs, soonest: EpochMs }),
+			ScheduleRow,
+		),
 		ofSession: method(obj({ session: SessionId }), arr(ScheduleRow)),
 		change: method(
 			obj({
@@ -53,6 +58,7 @@ export const AutomationStore = automationPlugin.local("store", {
 				prompt: opt(str()),
 				every: opt(int()),
 				next: opt(EpochMs),
+				soonest: EpochMs,
 			}),
 			ScheduleRow,
 		),

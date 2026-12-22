@@ -14,7 +14,7 @@ import { type ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SAID_MAX, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { ScheduleId, ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
-import { everyText } from "./slots.ts";
+import { everyText, ONCE } from "./slots.ts";
 
 /** Which run: a slot's (`due`: the slot's time) or one asked now (`at`: when it was asked). */
 export type RunKind = { readonly kind: "slot"; readonly due: EpochMs } | { readonly kind: "now"; readonly at: EpochMs };
@@ -72,10 +72,10 @@ function deliver(row: ScheduleRow, kind: RunKind, runtime: ServerRuntime, ctx: C
 /** What a run asks the agent (English: prompts are never translated). */
 export function taskText(row: ScheduleRow): string {
 	const previous = row.lastAt === 0 ? "none" : new Date(row.lastAt).toISOString();
+	const kind = row.every === ONCE ? "one-off task" : `every ${everyText(row.every)}; run ${row.runs + 1}`;
 	return (
-		`Scheduled task "${row.name}" (schedule ${row.schedule}, every ${everyText(row.every)}; ` +
-		`run ${row.runs + 1}, previous run ${previous}). Do the task below now; your final answer is this run's ` +
-		"report.\n\n" +
+		`Scheduled task "${row.name}" (schedule ${row.schedule}, ${kind}, previous run ${previous}). Do the task ` +
+		"below now; your final answer is this run's report.\n\n" +
 		row.prompt
 	);
 }

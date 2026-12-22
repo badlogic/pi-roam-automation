@@ -1,6 +1,7 @@
-// The README's screenshots, from a real Pi Roam server with this plugin and a faux model: two sessions' agents make
-// three schedules (one runs at once and is answered, one is paused), then the coding rail's Automations section, a
-// schedule's sheet on a desktop and a phone, and the session the run arrived in. A browser test: it runs only with
+// The README's screenshots, from a real Pi Roam server with this plugin and a faux model: three sessions' agents make
+// five schedules (one runs at once and is answered, one is paused, a one-off reminder in two hours, a one-off follow-up
+// that ran and is done), then the coding rail's Automations section, the follow-up's sheet on a desktop, the
+// reminder's on a phone, and the session the tweets' run arrived in. A browser test: it runs only with
 // `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
 
 import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
@@ -42,7 +43,7 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { AutomationOverview } from "../own.ts";
+import { AutomationOverview, type ScheduleRow } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.AUTOMATION_SHOTS;
@@ -82,7 +83,10 @@ const TWEETS_SCRIPT = [
 	].join("\n"),
 ];
 
-/** The second session's agent: the morning news every day at 7 tomorrow, and a weekly audit it pauses. */
+/**
+ * The second session's agent: the morning news every day at 7 tomorrow, a weekly audit it pauses, and a one-off
+ * reminder in two hours.
+ */
 const NEWS_SCRIPT = [
 	script(
 		"const at = new Date(); at.setDate(at.getDate() + 1); at.setHours(7, 0, 0, 0);\n" +
@@ -90,9 +94,24 @@ const NEWS_SCRIPT = [
 			"prompt: 'Summarize the morning news: tech, Austria, the world. Five bullet points at most.' });\n" +
 			`const audit = await ${TOOLS}schedule({ name: 'Dependency audit', every: '7d', ` +
 			"prompt: 'Run npm audit in the project and report new advisories.' });\n" +
-			`return await ${TOOLS}pause({ schedule: audit.schedule });`,
+			`await ${TOOLS}pause({ schedule: audit.schedule });\n` +
+			`return await ${TOOLS}schedule({ name: 'Call the dentist', ` +
+			"prompt: 'Remind me to call the dentist about moving the appointment on Thursday.', " +
+			"first: new Date(Date.now() + 2 * 3600000 + 60000).toISOString() });",
 	),
-	"Scheduled Morning news daily at 7:00. Dependency audit is made but paused, as you asked.",
+	"Scheduled Morning news daily at 7:00. Dependency audit is made but paused, as you asked. I'll remind you to call " +
+		"the dentist in two hours.",
+];
+
+/** The third session's agent: a one-off follow-up on a review, due at once (the test's lead), then its answer. */
+const REVIEW_SCRIPT = [
+	script(
+		`return await ${TOOLS}schedule({ name: 'Review of PR #412', ` +
+			"prompt: 'Check whether Armin reviewed PR #412 and tell me what he asked for.', " +
+			"first: new Date(Date.now() + 1500).toISOString() });",
+	),
+	"I'll check back on PR #412's review once, shortly.",
+	"Armin approved PR #412 with two nits: a missing test for the empty list, and a typo in the changelog.",
 ];
 
 it("leaves the README's screenshots", BROWSER, async () => {
@@ -106,6 +125,8 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		context,
 	);
 	const b = page.browser;
+	// The follow-up runs 1.5 s after it is made: the agents' least lead is a minute.
+	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
 	try {
 		const world = { t: page.server, owner: page.as, pi: await piOf(page.server) };
 		await sessionsAnswer(world, TWEETS_SCRIPT);
@@ -114,19 +135,28 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await sessionsAnswer(world, NEWS_SCRIPT);
 		const news = await newSession(world, "News desk");
 		await say(world, news, "Give me the morning news every day at 7, and a weekly dependency audit, paused for now");
-		await overview(world, (rows) => rows.length === 3 && rows.some((row) => row.runs === 1 && row.lastAt > 0));
+		await sessionsAnswer(world, REVIEW_SCRIPT);
+		const review = await newSession(world, "PR #412");
+		await say(world, review, "Check back on Armin's review of PR #412 in a bit");
+		const rows = await overview(
+			world,
+			(rows) => rows.length === 5 && rows.filter((row) => row.runs === 1 && row.lastAt > 0).length === 2,
+		);
+		const manage = (name: string) =>
+			`[data-automation-row="${rows.find((row) => row.name === name)!.schedule}"] [data-automation-manage]`;
 
 		await sharp(b, DESKTOP);
 		await page.open("/?app=pi.coding.app");
-		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 3`);
+		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 5`);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
+		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("once, in 2h")`);
+		await b.wait(`document.querySelector("[data-automation-done]") !== null`);
 		// A wider rail, as a person drags its border: the longest name fits on its line.
 		const splitter = await b.box("[data-coding-splitter]");
 		await b.drag("[data-coding-splitter]", splitter.x + splitter.width / 2 + 80, splitter.y + splitter.height / 2);
 		await shot(b, "1-rail", await railClip(b));
 
-		const row = `[data-automation-row]:first-child [data-automation-manage]`;
-		await b.click(row);
+		await b.click(manage("Review of PR #412"));
 		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
 		await b.settled("[data-automation-sheet]");
 		await shot(b, "2-sheet");
@@ -137,7 +167,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.reload();
 		await b.click("[data-coding-rail-open]");
 		await b.settled("[data-coding-drawer]");
-		await b.click(`[data-coding-drawer] ${row}`);
+		await b.click(`[data-coding-drawer] ${manage("Call the dentist")}`);
 		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
 		await b.settled("[data-automation-sheet]");
 		await shot(b, "3-sheet-phone", await phoneClip(b));
@@ -149,6 +179,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.wait(`document.body.textContent.includes("Schedule: Tweets from @badlogicgames")`);
 		await shot(b, "4-run");
 	} finally {
+		delete process.env.AUTOMATION_ONCE_LEAD_MS;
 		await page.close(context);
 		await rm(plugin, { recursive: true, force: true });
 	}
@@ -225,14 +256,11 @@ function say(world: World, session: SessionId, text: string): Promise<void> {
 	});
 }
 
-/** Waits until the owners' overview's rows pass `test`. */
-function overview(
-	world: World,
-	test: (rows: readonly { readonly runs: number; readonly lastAt: number }[]) => boolean,
-): Promise<unknown> {
+/** The owners' overview's rows, once they pass `test`. */
+function overview(world: World, test: (rows: readonly ScheduleRow[]) => boolean): Promise<readonly ScheduleRow[]> {
 	return asOwner(world, async (ctx) => {
 		const ref = await ctx.get(AutomationOverview, {});
-		return until(ref.schedules, (value) => test(value.rows), within("the schedules", ctx));
+		return (await until(ref.schedules, (value) => test(value.rows), within("the schedules", ctx))).rows;
 	});
 }
 

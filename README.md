@@ -1,11 +1,11 @@
 # Automation
 
-Schedules that wake a session's agent on a timer. You ask the agent ("check my tweets every 13 hours and tell me
-what's new"); it makes a schedule in its session with its schedule tools; at each run the plugin sends the schedule's
-task to the session's main conversation, and the agent's final answer is the run's report. The Pi's owners see every
-schedule in the coding app's rail, under **Automations**.
+Schedules that wake a session's agent on a timer, or once at a time. You ask the agent ("check my tweets every 13
+hours and tell me what's new", "remind me to call the dentist in 2 hours"); it makes a schedule in its session with its
+schedule tools; at each run the plugin sends the schedule's task to the session's main conversation, and the agent's
+final answer is the run's report. The Pi's owners see every schedule in the coding app's rail, under **Automations**.
 
-<img src="docs/1-rail.png" width="384" alt="The coding rail's Automations section: three schedules, when each runs next, one paused">
+<img src="docs/1-rail.png" width="384" alt="The coding rail's Automations section: five schedules, when each runs next, one paused, a one-off due in 2 hours and one done">
 
 ## Install
 
@@ -21,14 +21,22 @@ It has no runtime dependencies.
 ## How it works
 
 - **Tools** (`badlogic__automation__tools__<verb>`, behind code mode, the main conversation's only): `schedule({ name,
-  prompt, every, first? })`, `list()`, `change({ schedule, name?, prompt?, every?, next? })`, `pause`, `resume`,
+  prompt, every?, first? })`, `list()`, `change({ schedule, name?, prompt?, every?, next? })`, `pause`, `resume`,
   `run` (once now, its next run kept) and `remove` (`{ schedule }`). They act on the calling session's schedules alone;
   another session's is refused as unknown. `every` is a whole number and `m`, `h` or `d` (`"90m"`, `"13h"`, `"1d"`),
-  15 minutes to 365 days; `first` and `next` are ISO date-times with a zone. At most 20 schedules a session.
+  15 minutes to 365 days; `first` and `next` are ISO date-times with a zone. At most 20 schedules a session. Each
+  answer says when a schedule runs: `"every 13h"`, `"once at <time>"` or `"ran once at <time>"`.
+- **One-offs:** `schedule` with `first` alone (no `every`) runs once at that time, a minute to a year ahead. For
+  reminders ("remind me to call the dentist in 2 hours", "tomorrow at 9, tell me to send the invoice"), follow-ups
+  ("look at the deploy again tonight and tell me whether the errors are gone") and waiting on others ("check back on
+  Armin's review of PR #412 this afternoon"). After its run a one-off is done: kept and shown with the time it ran, it
+  never runs again by itself. Run now runs it once more and leaves it done; resume is refused; `change` with a new
+  `next` runs it again then, with `every` it repeats from then on. Remove deletes it.
 - **The tools kind** (`badlogic.automation.tools`, one of the agent tools): seeded in Pi, one switch per tool, in a
   place's Settings under Agent tools.
 - **A run** sends, as the plugin (author `Schedule: <name>`), to the session's main conversation of the moment (a
-  handoff's new one too): the schedule's name, interval, run number and previous run, then its task. It waits behind a
+  handoff's new one too): the schedule's name, interval and run number (a one-off: "one-off task") and previous run,
+  then its task. It waits behind a
   run under way (`followUp`). Its request id is the schedule's and the slot's, so a run sent again after a restart is
   placed once.
 
@@ -36,18 +44,19 @@ It has no runtime dependencies.
 
 - **Timing:** one timer on the server, armed for the earliest due schedule. A schedule's slots are its next run plus
   whole intervals; a run late by several (Pi was down) runs once, and the next is the first slot after it. A resumed
-  schedule doesn't catch up either.
+  schedule doesn't catch up either; a one-off whose time passed while it was paused runs when resumed.
 - **Sessions archived or removed:** an archived session's runs are skipped (its schedule says "the session is
   archived"); a removed session's schedule goes at its next run.
-- **The rail** (owners only, everyone else sees nothing): each schedule with when it runs next, linking to its
-  session; its "…" opens a sheet with its task, interval, last run and last failure, and Pause or Resume, Run now and
-  Delete.
+- **The rail** (owners only, everyone else sees nothing): each schedule with when it runs next ("in 13h", a one-off
+  "once, in 2h"), linking to its session, done one-offs last and muted; its "…" opens a sheet with its task, interval
+  and next run (a one-off: "Runs once at …", "Ran once at …"), last run and last failure, and Pause or Resume (none
+  for a done one-off), Run now and Delete.
 
-  ![A schedule's sheet](docs/2-sheet.png)
+  ![A done one-off's sheet](docs/2-sheet.png)
 
   On a phone the rail is in the drawer, and the sheet fills the screen:
 
-  <img src="docs/3-sheet-phone.png" width="390" alt="A schedule's sheet on a phone">
+  <img src="docs/3-sheet-phone.png" width="390" alt="A one-off's sheet on a phone: runs once at a time">
 
 ## With Discord
 

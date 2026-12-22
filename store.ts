@@ -2,6 +2,11 @@
 // and their runs. One table keeps every schedule; a live query of the earliest due ones arms one timer, and each
 // schedule due runs (`runs.ts`): its task sent to its session's main conversation. The store checks no caller: a call
 // names its scope (`Scope`), the agents' object the calling session, the owners' object any.
+//
+// A one-off needs no column of its own: its interval is `ONCE` (0, which no repeating schedule has: they run every
+// 15 minutes at least), and once its slot ran its next run is `NO_RUN` (0, no time a schedule is set to): done is
+// "no next run", kept out of the due queries by `nextAt > NO_RUN`. So the table stays at version 1 and the rows stored
+// before one-offs existed read as they did.
 
 import {
 	and,
@@ -13,6 +18,7 @@ import {
 	epochOf,
 	eq,
 	type FacetHost,
+	gt,
 	int,
 	invalid,
 	lte,
@@ -28,7 +34,7 @@ import { AutomationStore, type Scope } from "./own.server.ts";
 import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
 import { type RunKind, runSchedule } from "./runs.ts";
-import { nextSlot } from "./slots.ts";
+import { afterRun, isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
 
 /** A schedule's id as a column: a column takes no bounds (the schema's are the arguments'). */
 const ScheduleColumn = str<ScheduleId>();
@@ -72,9 +78,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Schedules)
 				.where((row) => eq(row.session, session))
 				.orderBy((row) => row.madeAt, "asc");
-		// Index `by_due`: not paused, the earliest first.
+		// Index `by_due`: not paused and not done, the earliest first.
 		const dueQuery = query(Schedules)
-			.where((row) => eq(row.paused, false))
+			.where((row) => and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN))))
 			.orderBy((row) => row.nextAt, "asc");
 		const due = self.query(schedules, dueQuery, DUE_WINDOW);
 		// Index `by_next`: every schedule, the next to run first; one more than shown says there are more.
@@ -117,7 +123,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				(tx) =>
 					tx.page(
 						schedules,
-						query(Schedules).where((row) => and(eq(row.paused, false), lte(row.nextAt, now))),
+						query(Schedules).where((row) =>
+							and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN)), lte(row.nextAt, now)),
+						),
 						DUE_PAGE,
 					),
 				ctx,
@@ -139,8 +147,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		/**
 		 * Writes how run `kind` of `schedule` went (`error`: `""` for sent), at `at`: its count and times, and for a slot's
-		 * run the next slot after `at`, unless the schedule's next run changed meanwhile (a change, a resume). `gone`: the
-		 * session is no more, the schedule goes with it.
+		 * run the next slot after `at` (a one-off: none, it is done), unless the schedule's next run changed meanwhile (a
+		 * change, a resume). `gone`: the session is no more, the schedule goes with it.
 		 */
 		const ran = (
 			schedule: ScheduleId,
@@ -164,7 +172,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						lastAt: at,
 						runs: row.runs + 1,
 						lastError: outcome.error,
-						...(moved ? { nextAt: epochOf(nextSlot(kind.due, row.every, at)) } : {}),
+						...(moved ? { nextAt: epochOf(afterRun(kind.due, row.every, at)) } : {}),
 					},
 				);
 			}, ctx);
@@ -196,8 +204,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		return {
 			all: self.derive([all], ([rows]) => ({ rows: rows.slice(0, OVERVIEW_MAX), more: rows.length > OVERVIEW_MAX })),
-			make: ({ session, name, prompt, every, first }, ctx) =>
+			make: ({ session, name, prompt, every, first, soonest }, ctx) =>
 				self.tx(async (tx) => {
+					if (every === ONCE) soonEnough(first, soonest);
 					const own = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
 					if (own.items.length >= SCHEDULES_MAX)
 						throw invalid(
@@ -222,33 +231,51 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			ofSession: ({ session }, ctx) =>
 				self.tx(async (tx) => (await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items, ctx),
-			change: ({ schedule, scope, name, prompt, every, next }, ctx) =>
+			change: ({ schedule, scope, name, prompt, every, next, soonest }, ctx) =>
 				update(
 					schedule,
 					scope,
-					(_row, now) => ({
-						...(name === undefined ? {} : { name }),
-						...(prompt === undefined ? {} : { prompt }),
-						...(every === undefined ? {} : { every }),
-						// A new interval without a new next run: the next run one new interval from now.
-						...(next !== undefined
-							? { nextAt: next }
-							: every !== undefined
-								? { nextAt: epochOf(now + every * 60_000) }
-								: {}),
-					}),
+					(row, now) => {
+						// A one-off staying one gets its run moved (done or not: it runs again then), no sooner than `soonest`.
+						if (next !== undefined && (every ?? row.every) === ONCE) soonEnough(next, soonest);
+						return {
+							...(name === undefined ? {} : { name }),
+							...(prompt === undefined ? {} : { prompt }),
+							...(every === undefined ? {} : { every }),
+							// A new interval without a new next run: the next run one new interval from now.
+							...(next !== undefined
+								? { nextAt: next }
+								: every !== undefined
+									? { nextAt: epochOf(now + every * 60_000) }
+									: {}),
+						};
+					},
 					ctx,
 				),
-			pause: ({ schedule, scope }, ctx) => update(schedule, scope, () => ({ paused: true }), ctx),
-			// Its runs missed while paused aren't caught up: the next one is the first slot after now.
+			pause: ({ schedule, scope }, ctx) =>
+				update(
+					schedule,
+					scope,
+					(row) => {
+						if (isDone(row.nextAt)) throw done(schedule, "pause");
+						return { paused: true };
+					},
+					ctx,
+				),
+			// Its runs missed while paused aren't caught up: the next one is the first slot after now. A one-off whose time
+			// passed meanwhile runs at once: its one run never happened.
 			resume: ({ schedule, scope }, ctx) =>
 				update(
 					schedule,
 					scope,
-					(row, now) => ({
-						paused: false,
-						...(row.nextAt <= now ? { nextAt: epochOf(nextSlot(row.nextAt, row.every, now)) } : {}),
-					}),
+					(row, now) => {
+						if (isDone(row.nextAt)) throw done(schedule, "resume");
+						const missed = row.nextAt <= now && row.every !== ONCE;
+						return {
+							paused: false,
+							...(missed ? { nextAt: epochOf(nextSlot(row.nextAt, row.every, now)) } : {}),
+						};
+					},
 					ctx,
 				),
 			run: async ({ schedule, scope }, ctx) => {
@@ -270,6 +297,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 /** The refusal of a schedule the caller has no such schedule as. */
 function noSchedule(schedule: ScheduleId) {
 	return invalid("args", `automation: no schedule ${schedule} here (list shows this session's schedules)`);
+}
+
+/** Refuses a one-off's run at `at` before `soonest`. */
+function soonEnough(at: EpochMs, soonest: EpochMs): void {
+	const time = onceTime(at, soonest);
+	if (time.kind === "refused") throw invalid("args", `automation: ${time.why}`);
+}
+
+/** The refusal to `verb` a one-off that is done: it runs no more by itself, so there is nothing to pause or resume. */
+function done(schedule: ScheduleId, verb: "pause" | "resume") {
+	return invalid(
+		"args",
+		`automation: can't ${verb} schedule ${schedule}: it is a one-off that ran and is done. To run it again, change ` +
+			"its next run (`next`) or give it an interval (`every`); run runs it once now.",
+	);
 }
 
 /** Resolves once `ctx` is aborted (the attempt ended). */
