@@ -7,6 +7,8 @@
   itself; run now runs it once more, resume is refused, `change` moves it (it runs again) or makes it repeat. The tools
   answer when a schedule runs (`when`: "every 13h", "once at …", "ran once at …"); the rail shows "once, in 2h" and
   "done", done ones last.
+- A run's input tells the agent to answer with exactly `NO_REPLY` when there is nothing worth reporting: in a Discord
+  channel's session nothing is posted.
 
 ## [0.1.0]
 

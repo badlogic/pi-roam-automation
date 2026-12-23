@@ -64,7 +64,8 @@ A schedule made in a Discord channel's session (`badlogic.discord`) reports to t
 the answer of every run whose input isn't only from people writing in Pi, and a schedule's input is the automation
 plugin's. Ask for the schedule in the channel itself (or in the channel's session in Pi). To report to Discord from
 another session, the scheduled task can message the channel's session through agent to agent: that agent's answer is
-posted.
+posted. A run with nothing worth reporting is told to answer with exactly `NO_REPLY`, which the Discord plugin never
+posts: a check that finds nothing new stays quiet in the channel.
 
 ## Limits
 

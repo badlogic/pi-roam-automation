@@ -199,6 +199,7 @@ it("runs a schedule the agent made: its task reaches the session as the plugin's
 	assert.match(text, /Scheduled task \\"News\\"/);
 	assert.match(text, /Check the news/);
 	assert.match(text, /run 1, previous run none/);
+	assert.match(text, /nothing worth reporting, answer with exactly NO_REPLY/);
 	const [row] = await overview((rows) => rows[0]?.runs === 1, "the run written");
 	assert.equal(row!.session, session);
 	assert.equal(row!.lastError, "");
