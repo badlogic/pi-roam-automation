@@ -5,8 +5,8 @@
 import { agentTool, arr, described, nul, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { AutomationToolsKind } from "./contract.ts";
-import { AgentSchedule, AutomationAgents, NAME_MAX, PROMPT_MAX, ScheduleId } from "./own.ts";
+import { AutomationToolsKind, TASK_MAX } from "./contract.ts";
+import { AgentSchedule, AutomationAgents, NAME_MAX, ScheduleId } from "./own.ts";
 
 /** The namespace's one line in every request's `codemode` section. */
 export const AUTOMATION_DESCRIPTION =
@@ -33,7 +33,7 @@ const Time = described(
 
 const Name = described(str({ min: 1, max: NAME_MAX }), "A short name people see in the list.");
 
-const Prompt = described(str({ min: 1, max: PROMPT_MAX }), "The task each run asks you, written for a later you.");
+const Prompt = described(str({ min: 1, max: TASK_MAX }), "The task each run asks you, written for a later you.");
 
 const Schedule = described(ScheduleId, "The schedule's id, from list's or schedule's answer.");
 

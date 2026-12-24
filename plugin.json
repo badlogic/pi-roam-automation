@@ -3,7 +3,7 @@
 	"name": "badlogic.automation",
 	"version": "0.2.0",
 	"title": "Automation",
-	"description": "Schedules that wake a session's agent on a timer: the agent sets them up, each run's input is the schedule's task, its answer the report.",
+	"description": "Automations: things in a session that wake its agent on a timer or once at a time; each run's input is the task, its answer the report.",
 	"icon": "calendar_month",
 	"requires": ["pi.harness", "pi.sessions", "pi.coding"]
 }

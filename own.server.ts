@@ -1,70 +1,72 @@
-// The automation plugin's server object its own server files share: the store, which keeps the schedules and runs
-// them (`store.ts`).
+// The automation plugin's server object its own server files share: the store, which keeps what an automation is beyond
+// its thing (its task and timing) and runs it (`store.ts`).
 
 import {
 	arr,
+	bool,
 	EpochMs,
 	int,
-	lit,
 	method,
 	nul,
 	obj,
 	opt,
-	SessionId,
+	queries,
 	type Static,
 	str,
-	union,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { Overview, ScheduleId, ScheduleRow } from "./own.ts";
+import { AutomationId } from "./contract.ts";
 import { automationPlugin } from "./plugin.ts";
 
 /**
- * Whose schedules a call may act on: one session's (the agents' tools: another session's is refused as unknown) or
- * any (the owner's overview).
+ * An automation as the store keeps it: its thing, the id its runs' request ids carry (`origin`: its thing's, or the id
+ * it had before automations were things, so a run sent before the move is placed once), its task and interval in
+ * minutes (`ONCE`, 0: a one-off), whether it is paused, its next run (`NO_RUN`, 0: none, a one-off that is done), its
+ * last run (0: never), how many runs it made, why its last run failed (`""`: it didn't) and when it was made. Its name
+ * and the session it wakes are its thing's.
  */
-export const Scope = union([obj({ kind: lit("session"), session: SessionId }), obj({ kind: lit("any") })]);
+export const AutomationRow = obj({
+	automation: AutomationId,
+	origin: str(),
+	task: str(),
+	every: int(),
+	paused: bool(),
+	nextAt: EpochMs,
+	lastAt: EpochMs,
+	runs: int(),
+	lastError: str(),
+	madeAt: EpochMs,
+});
 
-/** Whose schedules a call may act on (see `Scope`). */
-export type Scope = Static<typeof Scope>;
+/** An automation as the store keeps it (see `AutomationRow`). */
+export type AutomationRow = Static<typeof AutomationRow>;
 
-/** One schedule within a scope. */
-const InScope = obj({ schedule: ScheduleId, scope: Scope });
+/** One automation. */
+const One = obj({ automation: AutomationId });
 
 /**
- * The schedules, one store per Pi (empty params: it lives as long as the server), and their runs: each due schedule's
- * task is sent to its session's main conversation (`store.ts`). `all` lists every schedule live; `make` makes one in
- * a session (at most `SCHEDULES_MAX` each; `every` `ONCE` for a one-off at `first`), `ofSession` answers a session's;
- * `change` sets what it is given (a new interval without a new next run: the next run one interval from now; a new
- * next run of a one-off that is done: it runs again then); `pause` and `resume` (its next run the first slot after now)
- * act on one, refusing a one-off that is done; `run` (now, once, its next run kept: a done one-off stays done) and
- * `remove` act on one. A one-off's run set by `make` or `change` is at `soonest` or later. It checks no caller: `AutomationAgents`
- * scopes the agents' calls to their session, `AutomationOverview` admits owners.
+ * The automations, one store per Pi (empty params: it lives as long as the server), and their runs: each due one's task
+ * is sent to the main conversation of the session its thing lives in. `rows` reads one live, `ofThings` several.
+ * `prepare` writes a new thing's row before the commit that makes it (refused where no session is, past
+ * `SCHEDULES_MAX` there, or for a time it can't run at), `stands` marks it made (only then it runs) and `clear` removes
+ * it: the kind's hooks. `change`, `pause`, `resume` and `run` are the kind's methods. It checks no caller: the things
+ * layer admits them.
  */
 export const AutomationStore = automationPlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
-		all: Overview,
-		make: method(
-			obj({ session: SessionId, name: str(), prompt: str(), every: int(), first: EpochMs, soonest: EpochMs }),
-			ScheduleRow,
+		rows: queries(AutomationRow, { one: One }),
+		ofThings: method(obj({ automations: arr(AutomationId) }), arr(AutomationRow)),
+		prepare: method(
+			obj({ automation: AutomationId, workspace: WorkspaceId, task: str(), every: int(), first: opt(EpochMs) }),
+			nul(),
 		),
-		ofSession: method(obj({ session: SessionId }), arr(ScheduleRow)),
-		change: method(
-			obj({
-				schedule: ScheduleId,
-				scope: Scope,
-				name: opt(str()),
-				prompt: opt(str()),
-				every: opt(int()),
-				next: opt(EpochMs),
-				soonest: EpochMs,
-			}),
-			ScheduleRow,
-		),
-		pause: method(InScope, ScheduleRow),
-		resume: method(InScope, ScheduleRow),
-		run: method(InScope, ScheduleRow),
-		remove: method(InScope, nul()),
+		stands: method(One, nul()),
+		clear: method(One, nul()),
+		change: method(obj({ automation: AutomationId, task: opt(str()), every: opt(int()), next: opt(EpochMs) }), nul()),
+		pause: method(One, nul()),
+		resume: method(One, nul()),
+		run: method(One, nul()),
 	},
 });

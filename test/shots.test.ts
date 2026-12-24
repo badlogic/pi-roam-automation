@@ -1,51 +1,24 @@
 // The README's screenshots, from a real Pi Roam server with this plugin and a faux model: three sessions' agents make
-// five schedules (one runs at once and is answered, one is paused, a one-off reminder in two hours, a one-off follow-up
-// that ran and is done), then the coding rail's Automations section, the follow-up's sheet on a desktop, the
-// reminder's on a phone, and the session the tweets' run arrived in. A browser test: it runs only with
-// `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
+// five automations (one runs at once and is answered, one is paused, a one-off reminder in two hours, a one-off
+// follow-up that ran and is done), then the coding rail's Automations section, the session's things, an automation's
+// page and the make form, on a desktop and a phone, and the session the tweets' run arrived in. A browser test: it runs
+// only with `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
 
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
-import { fileURLToPath } from "node:url";
-import {
-	type Ctx,
-	BACKGROUND_CONTEXT as context,
-	idOf,
-	type PiRoamPrincipal,
-	type SessionId,
-	sessionOf,
-	ThingsList,
-	until,
-	uuidv7,
-	type WorkspaceId,
-	withTicks,
-} from "@earendil-works/pi-roam/v1";
-import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import {
-	AgentConversation,
-	AgentKind,
-	SessionDefaultsKind,
-	SessionWorkspace,
-} from "@earendil-works/pi-roam/v1/sessions";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import {
 	type Browser,
-	callAnswer,
-	ids,
 	owner as machineOwner,
 	openPage,
-	type PagePerson,
 	PHONE,
 	TEST_MODEL_PROVIDER,
-	type TestServer,
-	testModelProvider,
 	type Viewport,
-	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { AutomationOverview, type ScheduleRow } from "../own.ts";
+import { AutomationKind } from "../contract.ts";
+import { listed, named, newSession, piOf, pluginCopy, say, script, sessionsAnswer, TOOLS, timing } from "./world.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.AUTOMATION_SHOTS;
 
 /** Builds a server and a page: about 10 s alone, far more under load. */
@@ -55,15 +28,7 @@ const BROWSER = {
 		process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : SHOTS === undefined ? "no AUTOMATION_SHOTS" : false,
 };
 
-/** A desktop smaller than the testing default: the README's images stay readable at GitHub's width. */
-const DESKTOP: Viewport = { width: 1100, height: 720, phone: false };
-
-/** A code mode answer running `code`. */
-function script(code: string): string {
-	return callAnswer("codemode", { code });
-}
-
-const TOOLS = "tools.badlogic__automation__tools__";
+const DESKTOP: Viewport = { width: 1300, height: 860, phone: false };
 
 /** The first session's agent: schedules the tweets every 13 hours, due a minute ago, then answers its run. */
 const TWEETS_SCRIPT = [
@@ -138,47 +103,68 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await sessionsAnswer(world, REVIEW_SCRIPT);
 		const review = await newSession(world, "PR #412");
 		await say(world, review, "Check back on Armin's review of PR #412 in a bit");
-		const rows = await overview(
-			world,
-			(rows) => rows.length === 5 && rows.filter((row) => row.runs === 1 && row.lastAt > 0).length === 2,
-		);
-		const manage = (name: string) =>
-			`[data-automation-row="${rows.find((row) => row.name === name)!.schedule}"] [data-automation-manage]`;
+		await listed(world, (rows) => rows.length === 5, "the five");
+		for (const name of ["Tweets from @badlogicgames", "Review of PR #412"])
+			await timing(world, await named(world, name), ({ runs }) => runs === 1, `${name}'s run`);
+		/** Opens automation `name` where it lives. */
+		const open = async (name: string) => {
+			const { automation, place } = await named(world, name);
+			await page.open(`/at/w/${place}/t/${automation}?app=pi.coding.app`);
+			await b.wait(`document.querySelector("[data-automation-settings]") !== null`);
+			await b.settled("[data-automation-settings]");
+		};
 
 		await sharp(b, DESKTOP);
 		await page.open("/?app=pi.coding.app");
-		// Folded at first: one line, no schedule.
+		// Folded at first: one line, no automation.
 		await b.wait(`document.querySelector("[data-automation-section]")?.dataset.automationSection === "folded"`);
 		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 0`);
 		await b.click("[data-automation-fold]");
 		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 5`);
-		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
-		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("once, in 2h")`);
-		await b.wait(`document.querySelector("[data-automation-done]") !== null`);
+		for (const status of ["in 13h", "once, in 2h", "paused", "done"])
+			await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("${status}")`);
 		// A wider rail, as a person drags its border: the longest name fits on its line.
 		const splitter = await b.box("[data-coding-splitter]");
 		await b.drag("[data-coding-splitter]", splitter.x + splitter.width / 2 + 80, splitter.y + splitter.height / 2);
 		await shot(b, "1-rail", await railClip(b));
 
-		await b.click(manage("Review of PR #412"));
-		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
-		await b.settled("[data-automation-sheet]");
-		await shot(b, "2-sheet");
-		await b.escape();
-		await b.wait(`document.querySelector("[data-automation-sheet]") === null`);
+		// A press on a row opens the automation itself.
+		const tweet = await named(world, "Tweets from @badlogicgames");
+		await b.click(`[data-automation-row="${tweet.automation}"] a`);
+		await b.wait(`document.querySelector("[data-automation-settings]") !== null`);
+		await b.settled("[data-automation-settings]");
+		await shot(b, "2-automation");
+
+		// A session's things, in its Settings.
+		await page.open(`/at/w/${news}/settings`);
+		await b.wait(`document.querySelector("[data-things-list]")?.textContent.includes("Automation")`);
+		await b.click(`[data-things-kind-group="${AutomationKind.name}"]`);
+		await b.settled("[data-things-list]");
+		await shot(b, "5-things");
+
+		// A person makes one in the session's Settings, + New here.
+		const make = async (task: string) => {
+			await page.open(`/at/w/${review}/settings`);
+			await b.click("[data-things-new-here]");
+			await b.click(`[data-things-make="${AutomationKind.name}"]`);
+			await b.wait(`document.querySelector("[data-automation-make]") !== null`);
+			await b.type("[data-automation-task-field]", task);
+			await b.wait(`document.querySelector("[data-things-make-go]")?.disabled === false`);
+		};
+		await make("Look at PR #412 again and tell me whether it is merged.");
+		await shot(b, "6-make");
+		await b.click("[data-things-make-go]");
+		await named(world, "Look at PR #412 again and tell me…");
 
 		await sharp(b, PHONE);
-		await b.reload();
-		await b.click("[data-coding-rail-open]");
-		await b.settled("[data-coding-drawer]");
-		await b.click(`[data-coding-drawer] ${manage("Call the dentist")}`);
-		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
-		await b.settled("[data-automation-sheet]");
-		await shot(b, "3-sheet-phone", await phoneClip(b));
+		await open("Call the dentist");
+		await shot(b, "3-automation-phone");
+		await make("Tell me the weather.");
+		await b.settled("[data-automation-make]");
+		await shot(b, "7-make-phone");
 
 		await sharp(b, DESKTOP);
-		await page.open("/?app=pi.coding.app");
-		await b.click(`[data-automation-row] a[href*="${tweets}"]`);
+		await page.open(`/at/w/${tweets}?app=pi.coding.app`);
 		await b.wait(`document.body.textContent.includes("Nothing that needs an answer from you.")`);
 		await b.wait(`document.body.textContent.includes("Schedule: Tweets from @badlogicgames")`);
 		await shot(b, "4-run");
@@ -188,85 +174,6 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await rm(plugin, { recursive: true, force: true });
 	}
 });
-
-/** The plugin's own files in a folder of their own (see `e2e.test.ts`). */
-async function pluginCopy(): Promise<string> {
-	const copy = await mkdtemp(join(tmpdir(), "automation-shots-"));
-	for (const name of await readdir(ROOT))
-		if (/\.(ts|tsx|json|md)$/.test(name) && name !== "package-lock.json")
-			await cp(join(ROOT, name), join(copy, name));
-	return copy;
-}
-
-/** The server, its owner and its Pi. */
-type World = { readonly t: TestServer; readonly owner: PagePerson; readonly pi: WorkspaceId };
-
-/** The Pi's root place. */
-function piOf(t: TestServer): Promise<WorkspaceId> {
-	return t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-}
-
-/** Runs `fn` as the owner, over a link signed in as them. */
-async function asOwner<T>(world: World, fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
-	return (await world.t.client(world.owner, context)).root(fn, context);
-}
-
-/** New sessions in Pi start on a faux model answering `answers`. */
-async function sessionsAnswer(world: World, answers: readonly string[]): Promise<void> {
-	const provider = await testModelProvider(
-		world.t,
-		{ workspace: world.pi, by: world.owner, script: answers },
-		context,
-	);
-	const defaults = await until(
-		(await world.t.host.get(OneThing, { kind: SessionDefaultsKind.name }, context)).thing,
-		(id) => id !== "",
-		within("Pi's session defaults", context),
-	);
-	await asOwner(world, async (ctx) => {
-		const ref = await ctx.get(SessionDefaultsKind.contract, {
-			workspace: world.pi,
-			thing: ids.thing(defaults, SessionDefaultsKind),
-		});
-		await withTicks(ref, "edit")!.setFields(
-			{ model: { provider, model: ids.model("faux-1"), thinking: "off" } },
-			ctx,
-		);
-	});
-}
-
-/** A new session in Pi, made by the owner. */
-function newSession(world: World, name: string): Promise<SessionId> {
-	return world.t.host.root(async (ctx) => {
-		const { workspace } = await makeWorkspace(
-			await ctx.get(Things, {}),
-			SessionWorkspace,
-			{ workspace: world.pi, name, input: {}, by: { kind: "person", person: world.owner.person } },
-			ctx,
-		);
-		return sessionOf(workspace);
-	}, context);
-}
-
-/** Sends `text` to session `session`'s agent as the owner. */
-function say(world: World, session: SessionId, text: string): Promise<void> {
-	return asOwner(world, async (ctx) => {
-		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
-		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent's row", ctx))).rows;
-		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
-		const main = (await until(agent.main, (key) => key !== null, within("the agent's main", ctx)))!;
-		const feed = await ctx.get(AgentConversation, { session, conversation: main });
-		await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "followUp", requestId: uuidv7() }, ctx);
-	});
-}
-
-/** The owners' overview's rows, once they pass `test`. */
-function overview(world: World, test: (rows: readonly ScheduleRow[]) => boolean): Promise<readonly ScheduleRow[]> {
-	return asOwner(world, async (ctx) => {
-		const ref = await ctx.get(AutomationOverview, {});
-		return (await until(ref.schedules, (value) => test(value.rows), within("the schedules", ctx))).rows;
-	});
-}
 
 /** Sizes the page as `viewport` at twice its pixels, so the images stay sharp on a high-density screen. */
 async function sharp(b: Browser, viewport: Viewport): Promise<void> {
@@ -287,12 +194,6 @@ async function railClip(b: Browser): Promise<Clip> {
 	const rail = await b.box("[data-coding-sidebar]");
 	const section = await b.box("[data-automation-section]");
 	return { x: rail.x, y: rail.y, width: rail.width, height: section.y + section.height + 135 - rail.y };
-}
-
-/** The phone's screen from its top to a little below the sheet's buttons. */
-async function phoneClip(b: Browser): Promise<Clip> {
-	const sheet = await b.box("[data-automation-sheet]");
-	return { x: 0, y: 0, width: PHONE.width, height: sheet.y + sheet.height + 32 };
 }
 
 /** Saves the page (or its part `clip`) as `<name>.png` in `AUTOMATION_SHOTS`. */

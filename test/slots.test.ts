@@ -12,9 +12,9 @@ import {
 	nextSlot,
 	ONCE,
 	ONCE_LEAD_MS,
-	onceTime,
 	parseEvery,
 	parseTime,
+	timingRefusal,
 	whenText,
 } from "../slots.ts";
 
@@ -91,11 +91,22 @@ describe("one-offs", () => {
 		assert.equal(whenText({ every: 13 * 60, nextAt: now, lastAt: 0 }), "every 13h");
 	});
 
-	it("run no sooner than the soonest time given: a minute ahead for the agents", () => {
-		const soonest = now + ONCE_LEAD_MS;
-		assert.deepEqual(onceTime(soonest, soonest), { kind: "time", at: soonest });
-		assert.deepEqual(onceTime(now + HOUR, soonest), { kind: "time", at: now + HOUR });
-		assert.equal(onceTime(now + 30_000, soonest).kind, "refused");
-		assert.equal(onceTime(now - HOUR, soonest).kind, "refused");
+	it("run no sooner than the soonest time given: a minute ahead", () => {
+		const at = { now, soonest: now + ONCE_LEAD_MS };
+		assert.equal(timingRefusal({ every: ONCE, at: at.soonest }, at), undefined);
+		assert.equal(timingRefusal({ every: ONCE, at: now + 30_000 }, at), "tooSoon");
+		assert.equal(timingRefusal({ every: ONCE, at: undefined }, at), "noTime");
+	});
+});
+
+describe("what may be asked for", () => {
+	const at = { now: Date.parse("2027-01-05T09:00:00Z"), soonest: 0 };
+
+	it("repeats every 15 minutes at most, from any time up to a year ahead", () => {
+		assert.equal(timingRefusal({ every: 14, at: undefined }, at), "tooOften");
+		assert.equal(timingRefusal({ every: 15, at: undefined }, at), undefined);
+		assert.equal(timingRefusal({ every: 60, at: at.now - HOUR }, at), undefined);
+		assert.equal(timingRefusal({ every: 60, at: NO_RUN }, at), "noTime");
+		assert.equal(timingRefusal({ every: 60, at: at.now + AHEAD_MAX_MS + HOUR }, at), "tooFar");
 	});
 });

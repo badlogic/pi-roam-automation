@@ -84,6 +84,26 @@ export function whenText(row: { readonly every: number; readonly nextAt: number;
 	return `once at ${new Date(row.nextAt).toISOString()}`;
 }
 
+/** Why an automation can't run at a time or interval: too often, too soon (a one-off), too far ahead, or no time given. */
+export type TimingRefusal = "tooOften" | "tooSoon" | "tooFar" | "noTime";
+
+/**
+ * Why an automation can't run every `every` minutes with its next run at `at` (`undefined`: it can), as of `now`: a
+ * repeating one at least `EVERY_MIN` apart, a one-off at `soonest` or later, none more than `AHEAD_MAX_MS` ahead. A
+ * repeating one's time may be past: it runs at once.
+ */
+export function timingRefusal(
+	{ every, at }: { readonly every: number; readonly at: number | undefined },
+	{ now, soonest }: { readonly now: number; readonly soonest: number },
+): TimingRefusal | undefined {
+	if (every !== ONCE && every < EVERY_MIN) return "tooOften";
+	if (at === undefined) return every === ONCE ? "noTime" : undefined;
+	// 0 is `NO_RUN`: an automation set to it would read as done.
+	if (every === ONCE && at < soonest) return "tooSoon";
+	if (at <= NO_RUN) return "noTime";
+	return at - now > AHEAD_MAX_MS ? "tooFar" : undefined;
+}
+
 /** What `parseTime` answers: the time in milliseconds, or why the text is none. */
 export type Time = { readonly kind: "time"; readonly at: number } | { readonly kind: "refused"; readonly why: string };
 
@@ -97,11 +117,5 @@ export function parseTime(text: string, now: number): Time {
 	// 0 is `NO_RUN`: a schedule set to it would read as done.
 	if (at <= NO_RUN) return { kind: "refused", why: `"${text}" is too long ago` };
 	if (at - now > AHEAD_MAX_MS) return { kind: "refused", why: "a run may be set at most a year ahead" };
-	return { kind: "time", at };
-}
-
-/** A one-off's run `at` if it is `soonest` or later (`ONCE_LEAD_MS` from now, for the agents), else why not. */
-export function onceTime(at: number, soonest: number): Time {
-	if (at < soonest) return { kind: "refused", why: "a one-off runs at least a minute from now: give it a later time" };
 	return { kind: "time", at };
 }

@@ -1,0 +1,23 @@
+/* A row's time field: the row's own field look (a dashed line, solid while focused), no wider than its text. */
+.time {
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	border: 0;
+	border-block-end: var(--semantic-dimension-border-width-small) dashed var(--semantic-color-border-primary);
+	background: none;
+	color: var(--semantic-color-text-primary);
+	color-scheme: inherit;
+	font: var(--semantic-typography-ui-primary);
+	text-align: end;
+}
+
+.time:focus {
+	border-block-end-style: solid;
+	border-block-end-color: var(--semantic-color-focus-ring);
+	outline: none;
+}
+
+/* A task's field: the rows' full width. */
+.task {
+	align-self: stretch;
+}

@@ -1,3 +1,20 @@
+## [Unreleased]
+
+### Added
+
+- People make automations themselves: **+ New** in a session, then Automation (task, how often or once, first run).
+- An automation's page: its task, interval, next run and pause to change in place, its last run and failure, Run now.
+  Editors of the session change it, Viewers see it.
+
+### Changed
+
+- Each automation is a thing in its session (`badlogic.automation.schedule`): listed with the session's things, renamed,
+  shared, moved and deleted as any thing. Moved to another session, it wakes that one.
+- The schedules made before are moved at the first start, each once, with everything they had; a run missed while Pi was
+  down runs once. An archived session's are moved when it is back. Going back to 0.2.0 shows none of them.
+- The rail's Automations section lists the things and opens them; its own sheet is gone.
+- The agents' tools work as before; a schedule's id is its thing's (the old id still works).
+
 ## [0.2.0]
 
 ### Added
