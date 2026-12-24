@@ -3,7 +3,8 @@
 Schedules that wake a session's agent on a timer, or once at a time. You ask the agent ("check my tweets every 13
 hours and tell me what's new", "remind me to call the dentist in 2 hours"); it makes a schedule in its session with its
 schedule tools; at each run the plugin sends the schedule's task to the session's main conversation, and the agent's
-final answer is the run's report. The Pi's owners see every schedule in the coding app's rail, under **Automations**.
+final answer is the run's report. The Pi's owners see every schedule in the coding app's rail, under **Automations**, a
+line below the sessions that opens in place.
 
 <img src="docs/1-rail.png" width="384" alt="The coding rail's Automations section: five schedules, when each runs next, one paused, a one-off due in 2 hours and one done">
 
@@ -47,7 +48,9 @@ It has no runtime dependencies.
   schedule doesn't catch up either; a one-off whose time passed while it was paused runs when resumed.
 - **Sessions archived or removed:** an archived session's runs are skipped (its schedule says "the session is
   archived"); a removed session's schedule goes at its next run.
-- **The rail** (owners only, everyone else sees nothing): each schedule with when it runs next ("in 13h", a one-off
+- **The rail** (owners only, everyone else sees nothing): one line, **Automations** with the count, folded until you
+  open it (kept per person on the device), below the sessions and above Archive (in a Pi Roam whose Archive is part of
+  the tree, below it). Open: each schedule with when it runs next ("in 13h", a one-off
   "once, in 2h"), linking to its session, done one-offs last and muted; its "…" opens a sheet with its task, interval
   and next run (a one-off: "Runs once at …", "Ran once at …"), last run and last failure, and Pause or Resume (none
   for a done one-off), Run now and Delete.

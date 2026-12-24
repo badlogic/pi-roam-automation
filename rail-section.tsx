@@ -1,24 +1,29 @@
-// The coding rail's Automations section, for the Pi's owners: every schedule (`AutomationOverview`), the next to run
-// first and one-offs that are done last (muted), each a link to the session it wakes with when it runs next ("in 3h",
-// "once, in 2h", "done"), and a button opening its sheet (`ScheduleSheet`).
-// Nothing at all, its label neither, while there is no schedule or the reader is no owner (the overview refuses them):
-// so it draws its own label, as Pinned does, rather than the registry's title, which is drawn whatever a section draws.
+// The coding rail's Automations section, for the Pi's owners, below the tree and above Archive: one line with the count
+// of schedules, folded until the person opens it (kept per person on this device), as Archive is. Open, it lists every
+// schedule (`AutomationOverview`), the next to run first and one-offs that are done last (muted), each a link to the
+// session it wakes with when it runs next ("in 3h", "once, in 2h", "done"), and a button opening its sheet
+// (`ScheduleSheet`). Nothing at all, its line neither, while there is no schedule or the reader is no owner (the
+// overview refuses them).
 // The hold is the rail's for the app's life: the rail stays mounted, also in a phone's closed drawer.
 
-import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
-import type { MessagesOf, Translator, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Button, IconButton, SideNavigation } from "@earendil-works/elanor-react";
+import { bool, type MessagesOf, type Translator, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
 	ErrorLine,
+	KeyboardArrowDownIcon,
 	MoreHorizIcon,
+	plugin,
 	type Target,
 	useHeld,
 	useLinks,
 	useMessages,
+	useNarrowViewport,
+	usePageSlot,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
-import { memo, useEffect, useId, useState } from "react";
+import { type CSSProperties, memo, useEffect, useState } from "react";
 import { messages } from "./messages.ts";
 import { AutomationOverview, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
@@ -28,18 +33,24 @@ import { isDone, ONCE } from "./slots.ts";
 /** What the section reads of the overview. */
 const READ = ["schedules"] as const;
 
-/** The section's entry in `CodingRailSections`: below Pinned (10), above Places (50). */
+/** Whether the section is open, kept per person on this device: folded until the person opens it. */
+const Open = plugin("badlogic.automation").pageSlot<boolean>("rail-open", {
+	initial: false,
+	stored: { version: 1, schema: bool() },
+});
+
+/** The section's entry in `CodingRailSections`: below Places (50), above Archive (90). */
 export const AUTOMATIONS_SECTION: CodingRailSection = {
 	slot: "body",
 	part: automationPlugin.id("automations"),
-	order: 20,
+	order: 70,
 	component: AutomationsSection,
 };
 
 /** The section (see the file's head). */
 function AutomationsSection(_props: { readonly root: WorkspaceId }) {
 	const { t } = useMessages(messages);
-	const label = useId();
+	const [open, setOpen] = usePageSlot(Open);
 	const hold = useHeld(AutomationOverview, {}, READ);
 	const now = useMinuteClock();
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
@@ -49,19 +60,85 @@ function AutomationsSection(_props: { readonly root: WorkspaceId }) {
 	// The overview's order is the next run's; a done one-off has none (0), so it would come first.
 	const shown = [...rows.filter((row) => !isDone(row.nextAt)), ...rows.filter((row) => isDone(row.nextAt))];
 	return (
-		<SideNavigation.Root aria-labelledby={label} data-automation-section="">
-			<SideNavigation.Group aria-labelledby={label} role="group">
-				<SideNavigation.GroupLabel id={label}>{t("automations")}</SideNavigation.GroupLabel>
-				<SideNavigation.List>
-					{shown.map((row) => (
-						<ScheduleItem key={row.schedule} now={now} overview={hold.held.plain} row={row} />
-					))}
-				</SideNavigation.List>
-				{more ? <ErrorLine text={t("more")} /> : null}
-			</SideNavigation.Group>
+		<SideNavigation.Root aria-label={t("automations")} data-automation-section={open ? "open" : "folded"}>
+			<SideNavigation.List>
+				<SideNavigation.Item>
+					<FoldLine count={rows.length} onToggle={setOpen} open={open} title={t("automations")} />
+				</SideNavigation.Item>
+				{open
+					? shown.map((row) => <ScheduleItem key={row.schedule} now={now} overview={hold.held.plain} row={row} />)
+					: null}
+			</SideNavigation.List>
+			{open && more ? <ErrorLine text={t("more")} /> : null}
 		</SideNavigation.Root>
 	);
 }
+
+/** The section's one line, as the rail's Archive: a button over the whole line, its count and caret at its end. */
+function FoldLine({
+	title,
+	count,
+	open,
+	onToggle,
+}: {
+	readonly title: string;
+	readonly count: number;
+	readonly open: boolean;
+	readonly onToggle: (open: boolean) => void;
+}) {
+	const { height, font } = useRowLook();
+	return (
+		<Button
+			aria-expanded={open}
+			data-automation-fold=""
+			hierarchy="tertiary"
+			onClick={() => onToggle(!open)}
+			style={{ ...FOLD_LINE, font, minBlockSize: height }}
+		>
+			<span style={ICON}>
+				<CalendarMonthIcon />
+			</span>
+			<span style={{ flex: 1, minWidth: 0 }}>{title}</span>
+			<span style={{ font: "var(--semantic-typography-ui-tertiary)" }}>{count}</span>
+			<span aria-hidden style={{ ...ICON, rotate: open ? undefined : "-90deg" }}>
+				<KeyboardArrowDownIcon />
+			</span>
+		</Button>
+	);
+}
+
+/** A line's least height and its name's type, as the rail's rows': 32 px, on a phone 40 px and the larger type. */
+function useRowLook(): { readonly height: string; readonly font: string } {
+	const narrow = useNarrowViewport();
+	return {
+		height: `var(--semantic-dimension-size-${narrow ? "large" : "medium"})`,
+		font: `var(--semantic-typography-ui-${narrow ? "primary" : "secondary"})`,
+	};
+}
+
+/** An icon's box in the fold line. */
+const ICON: CSSProperties = {
+	display: "inline-flex",
+	flex: "none",
+	inlineSize: "var(--semantic-dimension-size-icon)",
+	color: "var(--semantic-color-icon-secondary)",
+};
+
+/**
+ * The fold line on the rail's columns: `--rail-row-start` and `--rail-row-end` are the coding rail's (0.5rem in a rail
+ * that sets none); its hover fill neutral, as the rail's rows'. The cast: CSSProperties has no custom properties.
+ */
+const FOLD_LINE = {
+	"--semantic-color-background-fill-ghost-hover": "var(--semantic-color-background-fill-ghost-neutral-hover)",
+	"--semantic-color-background-fill-ghost-active": "var(--semantic-color-background-fill-ghost-neutral-active)",
+	inlineSize: "100%",
+	justifyContent: "flex-start",
+	gap: "var(--semantic-dimension-space-control-gap-large)",
+	paddingBlock: 0,
+	paddingInline: "var(--rail-row-start, 0.5rem) var(--rail-row-end, 0.5rem)",
+	color: "var(--semantic-color-text-secondary)",
+	textAlign: "start",
+} as CSSProperties;
 
 /** One schedule's row: a link to its session, when it runs next, and its sheet's button. */
 const ScheduleItem = memo(function ScheduleItem({
@@ -78,25 +155,35 @@ const ScheduleItem = memo(function ScheduleItem({
 	const sheet = useSheet();
 	// Cast: a session is a workspace, by the same id.
 	const target: Target = { kind: "workspace", workspace: row.session as unknown as WorkspaceId };
+	const { height, font } = useRowLook();
 	const done = isDone(row.nextAt);
 	return (
 		<SideNavigation.Item data-automation-done={done ? "" : undefined} data-automation-row={row.schedule}>
-			<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+			<div
+				style={{
+					display: "flex",
+					alignItems: "center",
+					gap: 4,
+					minBlockSize: height,
+					...(done ? { opacity: 0.55 } : {}),
+				}}
+			>
 				<SideNavigation.Link
 					href={links.href(target)}
-					iconStart={<CalendarMonthIcon />}
 					onClick={(event) => {
 						if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
 						event.preventDefault();
 						links.open(target);
 					}}
-					style={{ flex: 1, minWidth: 0, ...(done ? { opacity: 0.55 } : {}) }}
+					style={{ ...ROW_LINK, font }}
 				>
-					<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
-					<span data-automation-when="" style={{ marginInlineStart: "auto", opacity: 0.6, paddingInlineStart: 8 }}>
-						<When now={now} row={row} />
+					<span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+						{row.name}
 					</span>
 				</SideNavigation.Link>
+				<span data-automation-when="" style={WHEN}>
+					<When now={now} row={row} />
+				</span>
 				<IconButton
 					aria-label={t("manage", row.name)}
 					data-automation-manage={row.schedule}
@@ -112,6 +199,21 @@ const ScheduleItem = memo(function ScheduleItem({
 		</SideNavigation.Item>
 	);
 });
+
+/** A row's link: its name starts under the fold line's title, past its icon. */
+const ROW_LINK: CSSProperties = {
+	flex: 1,
+	minWidth: 0,
+	paddingInlineStart:
+		"calc(var(--rail-row-start, 0.5rem) + var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-control-gap-large))",
+};
+
+/** A row's time, before its button. */
+const WHEN: CSSProperties = {
+	flex: "none",
+	color: "var(--semantic-color-text-secondary)",
+	font: "var(--semantic-typography-ui-tertiary)",
+};
 
 /** When schedule `row` runs as of `now`: "done", "paused", "in 3h", or for a one-off "once, in 3h". */
 function When({ row, now }: { readonly row: ScheduleRow; readonly now: number }) {

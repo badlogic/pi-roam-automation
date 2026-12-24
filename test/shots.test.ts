@@ -147,6 +147,10 @@ it("leaves the README's screenshots", BROWSER, async () => {
 
 		await sharp(b, DESKTOP);
 		await page.open("/?app=pi.coding.app");
+		// Folded at first: one line, no schedule.
+		await b.wait(`document.querySelector("[data-automation-section]")?.dataset.automationSection === "folded"`);
+		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 0`);
+		await b.click("[data-automation-fold]");
 		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 5`);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("once, in 2h")`);

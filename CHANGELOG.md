@@ -10,6 +10,11 @@
 - A run's input tells the agent to answer with exactly `NO_REPLY` when there is nothing worth reporting: in a Discord
   channel's session nothing is posted.
 
+### Changed
+
+- The rail's Automations section takes one line: it is folded until opened (kept per person on the device), with the
+  count of schedules, and stands below the sessions instead of above them.
+
 ## [0.1.0]
 
 ### Added
