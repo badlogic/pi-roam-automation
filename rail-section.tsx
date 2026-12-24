@@ -1,10 +1,10 @@
-// The coding rail's Automations section, for the Pi's owners, below the tree and above Archive: one line with the count
-// of schedules, folded until the person opens it (kept per person on this device), as Archive is. Open, it lists every
-// schedule (`AutomationOverview`), the next to run first and one-offs that are done last (muted), each a link to the
-// session it wakes with when it runs next ("in 3h", "once, in 2h", "done"), and a button opening its sheet
-// (`ScheduleSheet`). Nothing at all, its line neither, while there is no schedule or the reader is no owner (the
-// overview refuses them).
-// The hold is the rail's for the app's life: the rail stays mounted, also in a phone's closed drawer.
+// The coding rail's Automations section, for the Pi's owners, below the tree and above Archive (in Pi Roam 1.11.0,
+// whose Archive is part of the tree, below it): one line with the count of schedules, folded until the person opens it
+// (kept per person on this device), as Archive is. Open, it lists every schedule (`AutomationOverview`), the next to
+// run first and one-offs that are done last (muted), each a link to the session it wakes with when it runs next ("in
+// 3h", "once, in 2h", "done"), and a button opening its sheet (`ScheduleSheet`). Nothing at all, its line neither,
+// while there is no schedule or the reader is no owner (the overview refuses them). The hold is the rail's for the
+// app's life: the rail stays mounted, also in a phone's closed drawer.
 
 import { Button, IconButton, SideNavigation } from "@earendil-works/elanor-react";
 import { bool, type MessagesOf, type Translator, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -23,7 +23,7 @@ import {
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
-import { type CSSProperties, memo, useEffect, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useState } from "react";
 import { messages } from "./messages.ts";
 import { AutomationOverview, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
@@ -39,7 +39,7 @@ const Open = plugin("badlogic.automation").pageSlot<boolean>("rail-open", {
 	stored: { version: 1, schema: bool() },
 });
 
-/** The section's entry in `CodingRailSections`: below Places (50), above Archive (90). */
+/** The section's entry in `CodingRailSections`: below Places (50), above Archive (90 where it has an entry). */
 export const AUTOMATIONS_SECTION: CodingRailSection = {
 	slot: "body",
 	part: automationPlugin.id("automations"),
@@ -52,26 +52,43 @@ function AutomationsSection(_props: { readonly root: WorkspaceId }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = usePageSlot(Open);
 	const hold = useHeld(AutomationOverview, {}, READ);
-	const now = useMinuteClock();
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
 	if (hold.kind !== "ready") return null;
 	const { rows, more } = hold.held.data.schedules;
 	if (rows.length === 0) return null;
-	// The overview's order is the next run's; a done one-off has none (0), so it would come first.
-	const shown = [...rows.filter((row) => !isDone(row.nextAt)), ...rows.filter((row) => isDone(row.nextAt))];
 	return (
 		<SideNavigation.Root aria-label={t("automations")} data-automation-section={open ? "open" : "folded"}>
 			<SideNavigation.List>
 				<SideNavigation.Item>
-					<FoldLine count={rows.length} onToggle={setOpen} open={open} title={t("automations")} />
+					<FoldLine
+						count={more ? `${rows.length}+` : `${rows.length}`}
+						onToggle={setOpen}
+						open={open}
+						title={t("automations")}
+					/>
 				</SideNavigation.Item>
-				{open
-					? shown.map((row) => <ScheduleItem key={row.schedule} now={now} overview={hold.held.plain} row={row} />)
-					: null}
+				{open ? <ScheduleItems overview={hold.held.plain} rows={rows} /> : null}
 			</SideNavigation.List>
 			{open && more ? <ErrorLine text={t("more")} /> : null}
 		</SideNavigation.Root>
 	);
+}
+
+/** The schedules' rows, mounted only while the section is open, and their clock with them. */
+function ScheduleItems({
+	rows,
+	overview,
+}: {
+	readonly rows: readonly ScheduleRow[];
+	readonly overview: OverviewCalls;
+}) {
+	const now = useMinuteClock();
+	// The overview's order is the next run's; a done one-off has none (0), so it would come first.
+	const shown = useMemo(
+		() => [...rows.filter((row) => !isDone(row.nextAt)), ...rows.filter((row) => isDone(row.nextAt))],
+		[rows],
+	);
+	return shown.map((row) => <ScheduleItem key={row.schedule} now={now} overview={overview} row={row} />);
 }
 
 /** The section's one line, as the rail's Archive: a button over the whole line, its count and caret at its end. */
@@ -82,7 +99,7 @@ function FoldLine({
 	onToggle,
 }: {
 	readonly title: string;
-	readonly count: number;
+	readonly count: string;
 	readonly open: boolean;
 	readonly onToggle: (open: boolean) => void;
 }) {
@@ -98,8 +115,8 @@ function FoldLine({
 			<span style={ICON}>
 				<CalendarMonthIcon />
 			</span>
-			<span style={{ flex: 1, minWidth: 0 }}>{title}</span>
-			<span style={{ font: "var(--semantic-typography-ui-tertiary)" }}>{count}</span>
+			<span style={{ ...ONE_LINE, flex: 1, minWidth: 0 }}>{title}</span>
+			<span style={{ flex: "none", font: "var(--semantic-typography-ui-tertiary)" }}>{count}</span>
 			<span aria-hidden style={{ ...ICON, rotate: open ? undefined : "-90deg" }}>
 				<KeyboardArrowDownIcon />
 			</span>
@@ -115,6 +132,14 @@ function useRowLook(): { readonly height: string; readonly font: string } {
 		font: `var(--semantic-typography-ui-${narrow ? "primary" : "secondary"})`,
 	};
 }
+
+/** A text on one line, ending in an ellipsis when longer than its room. */
+const ONE_LINE: CSSProperties = {
+	display: "block",
+	overflow: "hidden",
+	textOverflow: "ellipsis",
+	whiteSpace: "nowrap",
+};
 
 /** An icon's box in the fold line. */
 const ICON: CSSProperties = {
@@ -177,9 +202,7 @@ const ScheduleItem = memo(function ScheduleItem({
 					}}
 					style={{ ...ROW_LINK, font }}
 				>
-					<span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-						{row.name}
-					</span>
+					<span style={ONE_LINE}>{row.name}</span>
 				</SideNavigation.Link>
 				<span data-automation-when="" style={WHEN}>
 					<When now={now} row={row} />
@@ -234,7 +257,7 @@ function untilText(ms: number, t: Translator<typeof messages.namespace, Messages
 	return t("inDays", Math.round(hours / 24));
 }
 
-/** The time now, renewed each half minute while the section is mounted: the rows' "in 3h" stays current. */
+/** The time now, renewed each half minute while the rows are shown: the rows' "in 3h" stays current. */
 function useMinuteClock(): number {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
