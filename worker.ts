@@ -14,7 +14,7 @@ export default defineFacet((_host, self) => {
 		description: AUTOMATION_DESCRIPTION,
 		instructions: AUTOMATION_INSTRUCTIONS,
 		names: AUTOMATION_SWITCHES,
-		seed: "Automation",
+		seed: "Automation tools",
 		scope: "main",
 	});
 });

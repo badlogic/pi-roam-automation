@@ -14,6 +14,8 @@
   down runs once. An archived session's are moved when it is back. Going back to 0.2.0 shows none of them.
 - The rail's Automations section lists the things and opens them; its own sheet is gone.
 - The agents' tools work as before; a schedule's id is its thing's (the old id still works).
+- The set of the agents' tools is named Automation tools (it was Automation, like the kind). A Pi that has it keeps the
+  old name; rename it where you like.
 
 ## [0.2.0]
 

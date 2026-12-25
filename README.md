@@ -57,8 +57,8 @@ It has no runtime dependencies.
   Armin's review of PR #412 this afternoon"). After its run a one-off is done: kept and shown with the time it ran, it
   never runs again by itself. Run now runs it once more and leaves it done; resume is refused; `change` with a new
   `next` runs it again then, with `every` it repeats from then on. Remove deletes it.
-- **The tools kind** (`badlogic.automation.tools`, one of the agent tools): seeded in Pi, one switch per tool, in a
-  place's Settings under Agent tools.
+- **Automation tools** (`badlogic.automation.tools`, a set of agent tools): one in Pi, one switch per tool, in a place's
+  Settings under Agent tools. A closed place (Inherit things off) has none until somebody lets it in or makes one there.
 - **A run** sends, as the plugin (author `Schedule: <name>`), to the session's main conversation of the moment (a
   handoff's new one too): the schedule's name, interval and run number (a one-off: "one-off task") and previous run,
   then its task. It waits behind a run under way (`followUp`). Its request id is the schedule's and the slot's, so a run
