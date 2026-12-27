@@ -28,6 +28,7 @@ export const messages = automationPlugin.messages({
 		// The rail's section.
 		automations: "Automations",
 		more: "Show more",
+		openSession: "Open session",
 		// An automation's status, in lists and under its name.
 		paused: "paused",
 		dueNow: "due now",
@@ -86,6 +87,7 @@ export const messages = automationPlugin.messages({
 		toolRemove: "Zeitpläne löschen",
 		automations: "Automatisierungen",
 		more: "Mehr anzeigen",
+		openSession: "Sitzung öffnen",
 		paused: "pausiert",
 		dueNow: "jetzt fällig",
 		once: (when: string) => `einmal, ${when}`,

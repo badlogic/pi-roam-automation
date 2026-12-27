@@ -21,3 +21,7 @@
 .task {
 	align-self: stretch;
 }
+
+.automation[data-automation-done]:not(:hover, :focus-within) :is([data-coding-row-name], [data-automation-when]) {
+	opacity: 0.55;
+}

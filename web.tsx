@@ -4,13 +4,13 @@
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { CalendarMonthIcon, CheckRow, thingPage } from "@earendil-works/pi-roam/v1/web";
-import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
+import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { AutomationMake } from "./automation-make.tsx";
 import { AutomationSettings, AutomationStatus, SETTINGS_READ, STATUS_READ } from "./automation-settings.tsx";
 import { AUTOMATION_SWITCHES, AutomationKind, AutomationToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { AUTOMATIONS_SECTION } from "./rail-section.tsx";
+import { AUTOMATIONS_SECTION, OPEN_SESSION } from "./rail-section.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -39,5 +39,6 @@ export default defineFacet((_host, self) => {
 			remove: { label: messages.message("toolRemove") },
 		},
 	});
+	self.contribute(CodingRailActions, [OPEN_SESSION]);
 	self.contribute(CodingRailSections, [AUTOMATIONS_SECTION]);
 });

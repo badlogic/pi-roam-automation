@@ -74,7 +74,9 @@ It has no runtime dependencies.
 - **The rail** (owners only, everyone else sees nothing): one line, **Automations** with the count, folded until you
   open it (kept per person on the device), below the sessions and above Archive (in a Pi Roam whose Archive is part of
   the tree, below it). Open: every automation of the Pi with its status, the next to run first, the paused and the done
-  last. A press opens the automation.
+  last. A press opens the automation. Its **More** menu offers **Rename**, **Move…**, **Open settings** and **Delete…**.
+  On desktop you rename the automation in place. **Delete…** asks you to confirm. If the automation is in a session,
+  **Open session** takes you there.
 
 ## Coming from 0.2.0
 
@@ -109,6 +111,8 @@ npm install --ignore-scripts
 npm run check
 npm test
 npm run test:page
+# include the rail test in Chromium:
+CHROMIUM_BIN=/path/to/chromium npm test
 # the README's screenshots, from a real server and page (a Chromium at CHROMIUM_BIN):
 CHROMIUM_BIN=<chromium> AUTOMATION_SHOTS=docs npm test
 ```

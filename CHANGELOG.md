@@ -12,7 +12,8 @@
   shared, moved and deleted as any thing. Moved to another session, it wakes that one.
 - The schedules made before are moved at the first start, each once, with everything they had; a run missed while Pi was
   down runs once. An archived session's are moved when it is back. Going back to 0.2.0 shows none of them.
-- The rail's Automations section lists the things and opens them; its own sheet is gone.
+- The rail's Automations section lists the things and opens them; its own sheet is gone. Each automation's **More**
+  menu lets you open its session, rename it, move it, open its settings or delete it.
 - The agents' tools work as before; a schedule's id is its thing's (the old id still works).
 - The set of the agents' tools is named Automation tools (it was Automation, like the kind). A Pi that has it keeps the
   old name; rename it where you like.
