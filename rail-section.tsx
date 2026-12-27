@@ -1,10 +1,5 @@
-// The coding rail's Automations section, for the Pi's owners, below the tree and above Archive (in Pi Roam 1.11.0,
-// whose Archive is part of the tree, below it): one line with the count of automations, folded until the person opens
-// it (kept per person on this device), as Archive is. Open, it lists every automation of the Pi (the Selection
-// `Automations`), the next to run first, then the paused and last the done, each a link to the automation
-// itself, where everything about it is, with its status ("in 3h", "once, in 2h", "done"). Nothing at all, its line
-// neither, while there is none or the reader is no owner (the Selection is the owners'). The hold is the rail's for the
-// app's life: the rail stays mounted, also in a phone's closed drawer.
+// The owners' Automations section in the coding rail. The selection supplies order and status; the management
+// listing supplies the native rows and their permissions only while the section is expanded.
 
 import { Button, SideNavigation } from "@earendil-works/elanor-react";
 import { bool, type SelectionRow, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -16,20 +11,23 @@ import {
 	KeyboardArrowDownIcon,
 	plugin,
 	useAction,
-	useLocate,
 	useManagedThings,
 	useMessages,
 	useNarrowViewport,
 	usePageSlot,
 	useSelection,
+	useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import {
-	type CodingRailRow,
 	type CodingRailSection,
+	type LevelThings,
+	type RailAction,
 	type RailModel,
+	type RailRow,
 	RailRowView,
 } from "@earendil-works/pi-roam/v1/web/coding";
-import { type CSSProperties, memo, useMemo } from "react";
+import { type CSSProperties, createContext, memo, type ReactNode, useContext, useMemo } from "react";
+import styles from "./automation.module.css";
 import { AutomationKind, type AutomationSummary, Automations } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { automationPlugin } from "./plugin.ts";
@@ -52,7 +50,6 @@ export const AUTOMATIONS_SECTION: CodingRailSection = {
 /** The section's list's own screen: the rail is the page's, whatever it shows. */
 const SCREEN = automationPlugin.id("rail");
 
-/** The section (see the file's head). */
 function AutomationsSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = usePageSlot(Open);
@@ -96,15 +93,28 @@ function AutomationItems({
 	readonly model: RailModel;
 	readonly rows: readonly SelectionRow<ThingId>[];
 }) {
-	const now = useMinuteClock();
+	const parents = useTargetNames({ workspaces: rows.map((row) => row.parent) });
+	const grouping = model.source.useGrouping();
 	const sectionModel = useMemo<RailModel>(
 		() => ({
 			...model,
-			look: (row) => ({ ...model.look(row), lead: "none" }),
+			look: (row) => ({ ...model.look(row), lead: "none", line: AutomationWhen }),
 		}),
 		[model],
 	);
-	return rows.map((row) => <AutomationItem key={row.row} model={sectionModel} now={now} row={row} />);
+	return (
+		<Clock>
+			{rows.map((row) => (
+				<AutomationItem
+					key={row.row}
+					model={sectionModel}
+					grouping={grouping}
+					inSession={parents.workspaces.get(row.parent)?.kind === SessionWorkspace.name}
+					row={row}
+				/>
+			))}
+		</Clock>
+	);
 }
 
 /** The section's one line, as the rail's Archive: a button over the whole line, its count and caret at its end. */
@@ -183,63 +193,85 @@ const FOLD_LINE = {
 	textAlign: "start",
 } as CSSProperties;
 
-export const AUTOMATION_ROW: CodingRailRow = {
-	kind: AutomationKind.name,
-	line: ({ row }) =>
-		"automationStatus" in row && typeof row.automationStatus === "string" ? (
-			<span data-automation-when="">{row.automationStatus}</span>
-		) : null,
-	actions: [
-		{
-			id: automationPlugin.id("open-session"),
-			title: messages.message("openSession"),
-			icon: ChatBubbleIcon,
-			order: 10,
-			appliesTo: (row) => "automationInSession" in row && row.automationInSession === true,
-			run: async (row, _ctx, links) => {
-				links.open({ kind: "workspace", workspace: row.workspace });
-			},
-		},
-	],
+/** Only the overview marks rows whose parent is a session, not the session's own Things list. */
+export const OPEN_SESSION: RailAction = {
+	id: automationPlugin.id("open-session"),
+	title: messages.message("openSession"),
+	icon: ChatBubbleIcon,
+	order: 10,
+	appliesTo: (row) =>
+		row.kind === "thing" &&
+		row.thingKind === AutomationKind.name &&
+		"automationInSession" in row &&
+		row.automationInSession === true,
+	run: async (row, _ctx, links) => {
+		links.open({ kind: "workspace", workspace: row.workspace });
+	},
 };
+
+const Now = createContext(0);
+const Summary = createContext<AutomationSummary | null>(null);
+
+function Clock({ children }: { readonly children: ReactNode }) {
+	return <Now.Provider value={useMinuteClock()}>{children}</Now.Provider>;
+}
+
+function AutomationWhen() {
+	const now = useContext(Now);
+	const shown = useContext(Summary);
+	const { t } = useMessages(messages);
+	return <span data-automation-when="">{shown === null ? "" : statusText(shown, now, t)}</span>;
+}
 
 const HERE = { kind: AutomationKind, from: "here" } as const;
 
+// The rail caches a listing's rows by path identity. Local things need only their own workspace.
+const paths = new WeakMap<ReturnType<typeof useManagedThings>, readonly WorkspaceId[]>();
+const byId = new WeakMap<LevelThings, Map<ThingId, RailRow>>();
+
 const AutomationItem = memo(function AutomationItem({
 	row,
-	now,
+	inSession,
+	grouping,
 	model,
 }: {
 	readonly row: SelectionRow<ThingId>;
-	readonly now: number;
+	readonly inSession: boolean;
+	readonly grouping: ReturnType<RailModel["source"]["useGrouping"]>;
 	readonly model: RailModel;
 }) {
-	const { t } = useMessages(messages);
-	const located = useLocate({ kind: "workspace", workspace: row.parent });
 	const listed = useManagedThings(row.parent, HERE);
-	const grouping = model.source.useGrouping();
-	if (located.kind === "failed") return <ErrorLine text={located.error} />;
-	if (located.kind !== "ready") return null;
-	const path = located.path.map((part) => part.workspace);
+	if (listed.kind === "failed") return <ErrorLine text={listed.error} />;
+	if (listed.kind !== "ready") return null;
+	let path = paths.get(listed);
+	if (!path) {
+		path = [row.parent];
+		paths.set(listed, path);
+	}
 	const things = model.things(row.parent, path, listed, grouping);
 	if (things.kind === "failed") return <ErrorLine text={things.error} />;
 	if (things.kind !== "ready") return null;
-	const item = things.here.flatMap((group) => group.rows).find((item) => item.thing === row.row);
+	let items = byId.get(things);
+	if (!items) {
+		items = new Map();
+		for (const group of things.here) for (const item of group.rows) items.set(item.thing, item);
+		byId.set(things, items);
+	}
+	const item = items.get(row.row);
 	if (!item) return null;
 	// Cast: the things layer checks an automation's summary against its kind's (none until it is first published).
 	const shown = row.summary as AutomationSummary | null;
-	const automation = {
-		...item,
-		automationStatus: shown === null ? "" : statusText(shown, now, t),
-		automationInSession: located.path.at(-1)?.kind === SessionWorkspace.name,
-	};
+	const automation = { ...item, automationInSession: inSession };
 	return (
 		<SideNavigation.Item
+			className={styles.automation}
 			data-automation-done={shown?.phase === "done" ? "" : undefined}
 			data-automation-row={row.row}
 			style={{ "--rail-depth": 1 } as CSSProperties}
 		>
-			<RailRowView model={model} row={automation} />
+			<Summary.Provider value={shown}>
+				<RailRowView model={model} row={automation} />
+			</Summary.Provider>
 		</SideNavigation.Item>
 	);
 });
