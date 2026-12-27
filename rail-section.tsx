@@ -1,29 +1,36 @@
 // The coding rail's Automations section, for the Pi's owners, below the tree and above Archive (in Pi Roam 1.11.0,
 // whose Archive is part of the tree, below it): one line with the count of automations, folded until the person opens
 // it (kept per person on this device), as Archive is. Open, it lists every automation of the Pi (the Selection
-// `Automations`), the next to run first, then the paused and last the done (muted), each a link to the automation
+// `Automations`), the next to run first, then the paused and last the done, each a link to the automation
 // itself, where everything about it is, with its status ("in 3h", "once, in 2h", "done"). Nothing at all, its line
 // neither, while there is none or the reader is no owner (the Selection is the owners'). The hold is the rail's for the
 // app's life: the rail stays mounted, also in a phone's closed drawer.
 
 import { Button, SideNavigation } from "@earendil-works/elanor-react";
 import { bool, type SelectionRow, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	CalendarMonthIcon,
+	ChatBubbleIcon,
 	ErrorLine,
 	KeyboardArrowDownIcon,
 	plugin,
-	type Target,
 	useAction,
-	useLinks,
+	useLocate,
+	useManagedThings,
 	useMessages,
 	useNarrowViewport,
 	usePageSlot,
 	useSelection,
 } from "@earendil-works/pi-roam/v1/web";
-import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
-import { type CSSProperties, memo } from "react";
-import { type AutomationSummary, Automations } from "./contract.ts";
+import {
+	type CodingRailRow,
+	type CodingRailSection,
+	type RailModel,
+	RailRowView,
+} from "@earendil-works/pi-roam/v1/web/coding";
+import { type CSSProperties, memo, useMemo } from "react";
+import { AutomationKind, type AutomationSummary, Automations } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { automationPlugin } from "./plugin.ts";
 import { statusText, useMinuteClock } from "./when.tsx";
@@ -46,7 +53,7 @@ export const AUTOMATIONS_SECTION: CodingRailSection = {
 const SCREEN = automationPlugin.id("rail");
 
 /** The section (see the file's head). */
-function AutomationsSection({ root }: { readonly root: WorkspaceId }) {
+function AutomationsSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = usePageSlot(Open);
 	const list = useSelection(Automations, { workspace: root, screen: SCREEN });
@@ -64,7 +71,7 @@ function AutomationsSection({ root }: { readonly root: WorkspaceId }) {
 						title={t("automations")}
 					/>
 				</SideNavigation.Item>
-				{open ? <AutomationItems rows={list.rows} /> : null}
+				{open ? <AutomationItems model={model} rows={list.rows} /> : null}
 			</SideNavigation.List>
 			{open && list.moreAfter ? (
 				<Button
@@ -82,9 +89,22 @@ function AutomationsSection({ root }: { readonly root: WorkspaceId }) {
 }
 
 /** The automations' rows, mounted only while the section is open, and their clock with them. */
-function AutomationItems({ rows }: { readonly rows: readonly SelectionRow<ThingId>[] }) {
+function AutomationItems({
+	rows,
+	model,
+}: {
+	readonly model: RailModel;
+	readonly rows: readonly SelectionRow<ThingId>[];
+}) {
 	const now = useMinuteClock();
-	return rows.map((row) => <AutomationItem key={row.row} now={now} row={row} />);
+	const sectionModel = useMemo<RailModel>(
+		() => ({
+			...model,
+			look: (row) => ({ ...model.look(row), lead: "none" }),
+		}),
+		[model],
+	);
+	return rows.map((row) => <AutomationItem key={row.row} model={sectionModel} now={now} row={row} />);
 }
 
 /** The section's one line, as the rail's Archive: a button over the whole line, its count and caret at its end. */
@@ -111,7 +131,9 @@ function FoldLine({
 			<span style={ICON}>
 				<CalendarMonthIcon />
 			</span>
-			<span style={{ ...ONE_LINE, flex: 1, minWidth: 0 }}>{title}</span>
+			<span data-automation-title="" style={{ ...ONE_LINE, flex: 1, minWidth: 0 }}>
+				{title}
+			</span>
 			<span style={{ flex: "none", font: "var(--semantic-typography-ui-tertiary)" }}>{count}</span>
 			<span aria-hidden style={{ ...ICON, rotate: open ? undefined : "-90deg" }}>
 				<KeyboardArrowDownIcon />
@@ -121,7 +143,7 @@ function FoldLine({
 }
 
 /** A line's least height and its name's type, as the rail's rows': 32 px, on a phone 40 px and the larger type. */
-function useRowLook(): { readonly height: string; readonly font: string } {
+function useRowLook() {
 	const narrow = useNarrowViewport();
 	return {
 		height: `var(--semantic-dimension-size-${narrow ? "large" : "medium"})`,
@@ -161,62 +183,63 @@ const FOLD_LINE = {
 	textAlign: "start",
 } as CSSProperties;
 
-/** One automation's row: a link to it, and its status. */
+export const AUTOMATION_ROW: CodingRailRow = {
+	kind: AutomationKind.name,
+	line: ({ row }) =>
+		"automationStatus" in row && typeof row.automationStatus === "string" ? (
+			<span data-automation-when="">{row.automationStatus}</span>
+		) : null,
+	actions: [
+		{
+			id: automationPlugin.id("open-session"),
+			title: messages.message("openSession"),
+			icon: ChatBubbleIcon,
+			order: 10,
+			appliesTo: (row) => "automationInSession" in row && row.automationInSession === true,
+			run: async (row, _ctx, links) => {
+				links.open({ kind: "workspace", workspace: row.workspace });
+			},
+		},
+	],
+};
+
+const HERE = { kind: AutomationKind, from: "here" } as const;
+
 const AutomationItem = memo(function AutomationItem({
 	row,
 	now,
+	model,
 }: {
 	readonly row: SelectionRow<ThingId>;
 	readonly now: number;
+	readonly model: RailModel;
 }) {
 	const { t } = useMessages(messages);
-	const links = useLinks();
-	const target: Target = { kind: "thing", workspace: row.parent, thing: row.row };
-	const { height, font } = useRowLook();
+	const located = useLocate({ kind: "workspace", workspace: row.parent });
+	const listed = useManagedThings(row.parent, HERE);
+	const grouping = model.source.useGrouping();
+	if (located.kind === "failed") return <ErrorLine text={located.error} />;
+	if (located.kind !== "ready") return null;
+	const path = located.path.map((part) => part.workspace);
+	const things = model.things(row.parent, path, listed, grouping);
+	if (things.kind === "failed") return <ErrorLine text={things.error} />;
+	if (things.kind !== "ready") return null;
+	const item = things.here.flatMap((group) => group.rows).find((item) => item.thing === row.row);
+	if (!item) return null;
 	// Cast: the things layer checks an automation's summary against its kind's (none until it is first published).
 	const shown = row.summary as AutomationSummary | null;
-	const done = shown?.phase === "done";
+	const automation = {
+		...item,
+		automationStatus: shown === null ? "" : statusText(shown, now, t),
+		automationInSession: located.path.at(-1)?.kind === SessionWorkspace.name,
+	};
 	return (
-		<SideNavigation.Item data-automation-done={done ? "" : undefined} data-automation-row={row.row}>
-			<SideNavigation.Link
-				href={links.href(target)}
-				onClick={(event) => {
-					if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-					event.preventDefault();
-					links.open(target);
-				}}
-				style={{ ...ROW_LINK, font, minBlockSize: height, ...(done ? { opacity: 0.55 } : {}) }}
-			>
-				<span style={ROW}>
-					<span style={{ ...ONE_LINE, flex: 1, minWidth: 0 }}>{row.name}</span>
-					<span data-automation-when="" style={WHEN}>
-						{shown === null ? null : statusText(shown, now, t)}
-					</span>
-				</span>
-			</SideNavigation.Link>
+		<SideNavigation.Item
+			data-automation-done={shown?.phase === "done" ? "" : undefined}
+			data-automation-row={row.row}
+			style={{ "--rail-depth": 1 } as CSSProperties}
+		>
+			<RailRowView model={model} row={automation} />
 		</SideNavigation.Item>
 	);
 });
-
-/** A row's link: its name starts under the fold line's title, past its icon. */
-const ROW_LINK: CSSProperties = {
-	paddingInlineStart:
-		"calc(var(--rail-row-start, 0.5rem) + var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-control-gap-large))",
-	paddingInlineEnd: "var(--rail-row-end, 0.5rem)",
-};
-
-/** What a row's link holds, on one line: its name, and its status at its end. */
-const ROW: CSSProperties = {
-	display: "flex",
-	alignItems: "center",
-	gap: "var(--semantic-dimension-space-control-gap-large)",
-	inlineSize: "100%",
-	minInlineSize: 0,
-};
-
-/** A row's status, after its name. */
-const WHEN: CSSProperties = {
-	flex: "none",
-	color: "var(--semantic-color-text-secondary)",
-	font: "var(--semantic-typography-ui-tertiary)",
-};
