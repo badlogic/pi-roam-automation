@@ -50,7 +50,11 @@ It has no runtime dependencies.
   alone; another session's is refused as unknown. `schedule` is the thing's id. `every` is a whole number and `m`, `h`
   or `d` (`"90m"`, `"13h"`, `"1d"`), 15 minutes to 365 days; `first` and `next` are ISO date-times with a zone. At most
   20 automations a session. Each answer says when a schedule runs: `"every 13h"`, `"once at <time>"` or
-  `"ran once at <time>"`.
+  `"ran once at <time>"`. In a run a schedule started (Run now too), `schedule`, `change`, `resume` and `run` are
+  refused unless a person writes into it; `list`, `pause` and `remove` still work. Turns that follow without a message
+  from you (subagent reports, other agents' messages, status updates, your answers to questions and approvals) stay
+  refused. This prevents loops and is not a security boundary: another session, a widget's send or another plugin's
+  input can get round it.
 - **One-offs:** `schedule` with `first` alone (no `every`) runs once at that time, a minute to a year ahead. For
   reminders ("remind me to call the dentist in 2 hours", "tomorrow at 9, tell me to send the invoice"), follow-ups
   ("look at the deploy again tonight and tell me whether the errors are gone") and waiting on others ("check back on

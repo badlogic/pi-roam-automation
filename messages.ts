@@ -67,6 +67,8 @@ export const messages = automationPlugin.messages({
 		noTime: "Choose when it runs.",
 		notASession: "An automation belongs in a session: make it there.",
 		tooMany: (most: number) => `This session has ${most} automations, the most it may have. Delete one first.`,
+		scheduledRun:
+			"This run comes from a schedule (or Run now), and no person has asked since: it can't make, change, resume or run schedules until a person asks. List, pause and remove still work.",
 		isDone: "It ran and is done. Choose a new time to run it again.",
 	},
 	de: {
@@ -122,6 +124,8 @@ export const messages = automationPlugin.messages({
 		noTime: "Wähl, wann sie läuft.",
 		notASession: "Eine Automatisierung gehört in eine Sitzung: Leg sie dort an.",
 		tooMany: (most: number) => `Diese Sitzung hat ${most} Automatisierungen, mehr gehen nicht. Lösch erst eine.`,
+		scheduledRun:
+			"Dieser Lauf stammt von einem Zeitplan (oder „Jetzt ausführen“), und keine Person hat seitdem gefragt: Er kann keine Zeitpläne anlegen, ändern, fortsetzen oder ausführen, bis eine Person fragt. Auflisten, pausieren und löschen geht weiter.",
 		isDone: "Sie lief und ist erledigt. Wähl eine neue Zeit, damit sie noch einmal läuft.",
 	},
 });
