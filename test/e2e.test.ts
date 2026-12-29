@@ -165,28 +165,35 @@ it("runs a one-off once at its time and keeps it done: run now runs it again, re
 it("moves a done one-off to a new time, where it runs again, and makes it repeat with an interval", async () => {
 	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
 	const mine = `(await ${TOOLS}list({})).schedules[0].schedule`;
+	// The scheduled runs only report; a person's turns move the one-off and then make it repeat.
 	await sessionsAnswer(world, [
 		REMINDER,
 		"Scheduled.",
+		"Reminder: call Ann.",
 		script(`return await ${TOOLS}change({ schedule: ${mine}, next: new Date(Date.now() + 1500).toISOString() });`),
 		"Moved.",
+		"Reminder again: call Ann.",
 		script(`return await ${TOOLS}change({ schedule: ${mine}, every: '1h', name: 'Call Ann' });`),
 		"Repeats now.",
 	]);
 	const session = await newSession(world, "Reminders");
 	await say(world, session, "Remind me in a bit to call Ann");
+	await runsOf(world, session, 1);
+	await say(world, session, "Move it a little later");
+	await entriesOf(world, session, (all) => JSON.stringify(all).includes("Moved."), "the move");
 	await runsOf(world, session, 2);
 	const before = Date.now();
-	const call = await named(world, "Call Ann");
-	const repeating = await timing(world, call, ({ every }) => every === 60, "the one-off repeating");
-	assert.equal(repeating.runs, 2);
-	assert.ok(repeating.nextAt > before + 58 * MINUTE, `nextAt ${repeating.nextAt}`);
+	await say(world, session, "Make it hourly and call it Call Ann");
 	const entries = await entriesOf(
 		world,
 		session,
 		(all) => JSON.stringify(all).includes("Repeats now."),
 		"the agent's last answer",
 	);
+	const call = await named(world, "Call Ann");
+	const repeating = await timing(world, call, ({ every }) => every === 60, "the one-off repeating");
+	assert.equal(repeating.runs, 2);
+	assert.ok(repeating.nextAt > before + 58 * MINUTE, `nextAt ${repeating.nextAt}`);
 	assert.match(JSON.stringify(entries), /every 1h/);
 });
 

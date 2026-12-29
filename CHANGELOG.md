@@ -16,6 +16,8 @@
 - The agents' tools work as before; a schedule's id is its thing's (the old id still works).
 - The set of the agents' tools is named Automation tools (it was Automation, like the kind). A Pi that has it keeps the
   old name; rename it where you like.
+- In a run a schedule started (Run now too), `schedule`, `change`, `resume` and `run` are refused unless a person writes into it; `list`, `pause` and `remove` work; turns without your message stay refused.
+  Loop prevention, not a security boundary: another session, a widget's send or another plugin's input can get round it.
 
 ## [0.2.0]
 
